@@ -147,6 +147,9 @@ func (s *Server) desktopTarget(window string) (*desktop.Conn, perceive.Target, e
 
 // noWindow refuses window on an agent screen.
 func noWindow(name, window string) error {
+	if goos != "linux" && desktop.IsDesktop(name) {
+		return fmt.Errorf("the desktop target is available only on Linux")
+	}
 	if window != "" && !desktop.IsDesktop(name) {
 		return fmt.Errorf("window applies to screen desktop only")
 	}

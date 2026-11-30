@@ -30,6 +30,7 @@ func Destroy(c *Ctx, rec *registry.Screen) error {
 	defer release()
 
 	if rec.Kind == KindHeadless {
+		StopMirror(rec.Name)
 		if err := destroyHeadless(rec); err != nil {
 			return err
 		}

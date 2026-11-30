@@ -120,6 +120,9 @@ func (s *Server) mcpServer() *mcp.Server {
 	if goos != "linux" {
 		text = instructionsOffLinux
 	}
+	if goos == "windows" {
+		text += windowsInstructions
+	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "offstage", Version: version.Version},
 		&mcp.ServerOptions{Instructions: text})
 	s.register(srv)
@@ -322,8 +325,8 @@ type createIn struct {
 	TaskID string `json:"task_id,omitempty" jsonschema:"optional Linux task owner; task_close also closes this screen"`
 	Name   string `json:"name,omitempty" jsonschema:"optional screen name matching [a-z0-9-]{1,32}; the configured prefix is added; use the returned screen name in later calls"`
 	Size   string `json:"size,omitempty" jsonschema:"WxH in pixels, default 1280x800 (configurable); keep every side at or below 2000"`
-	Mirror *bool  `json:"mirror,omitempty" jsonschema:"open a mirror window on one of the human's workspaces so they can watch. Leave it out to follow the human's configuration, which is what they want by default. Pass true when they asked to see the work or when showing it is the point, false for a screen they have no reason to watch"`
-	Kind   string `json:"kind,omitempty" jsonschema:"cage: a compositor for native apps and visible Bare sessions. Headless browsing uses browser_open without a screen"`
+	Mirror *bool  `json:"mirror,omitempty" jsonschema:"open a mirror window on one of the human's workspaces so they can watch. On Linux, leave it out to follow the human's configuration. On Windows, the mirror opens only when requested. Pass true when they asked to see the work or when showing it is the point, false for a screen they have no reason to watch"`
+	Kind   string `json:"kind,omitempty" jsonschema:"cage: native apps and visible Bare on Linux. windows-chrome: headed Chrome on a private Windows desktop"`
 }
 
 type mirrorIn struct {
@@ -577,8 +580,9 @@ func addContext[In any](srv *mcp.Server, name, desc string, h func(context.Conte
 
 func (s *Server) register(srv *mcp.Server) {
 	tool(s, srv, "setup", "Install what offstage needs on this machine (cage, ffmpeg, wl-clipboard, and tesseract with its English data for the OCR snapshot) through the package manager. A password dialog opens on the human's screen: tell the human before calling it. Use it when screen_create fails with cage_missing, or when recording, the clipboard or the OCR snapshot fails because ffmpeg, wl-clipboard or tesseract is missing, then retry.", s.setup)
-	tool(s, srv, "screen_create", "Create a virtual screen for yourself: a compositor with an output of its own, invisible to the human's desktop. Returns its name; use it in every other tool. Destroy it when done. Use browser_open without screen for headless Bare browsing. The reply carries mirror_note when there is no mirror window for the human, and why.", s.screenCreate)
+	tool(s, srv, "screen_create", "Create a screen for yourself. Use kind=cage on Linux or kind=windows-chrome for headed Chrome on a private Windows desktop. Returns its name; use it in every other tool. Destroy it when done. Use browser_open without screen for headless Bare browsing. The reply carries mirror_note when there is no mirror window for the human, and why.", s.screenCreate)
 	tool(s, srv, "screen_destroy", "Close a screen you created: its applications, its mirror window and its compositor.", s.screenDestroy)
+	tool(s, srv, "chrome_navigate", "Open a URL in the page on a Windows headed Chrome screen.", s.chromeNavigate)
 	tool(s, srv, "screen_list", "List your screens (or every session's with all=true).", s.screenList)
 	tool(s, srv, "mirror", "Open (open=true, default) or close (open=false) the human's mirror window for a screen, without touching the screen. Use it when the human asks to watch, or to stop showing a screen.", s.mirror)
 	tool(s, srv, "app_launch", "Run a graphical application inside a screen. Returns its pid and, once it appears, its window.", s.appLaunch)
@@ -626,11 +630,19 @@ func (s *Server) screenCreate(in createIn) (*mcp.CallToolResult, error) {
 			return nil, fmt.Errorf("size must be WxH, got %q", in.Size)
 		}
 	}
-	if in.Kind != "" && in.Kind != screen.KindCage {
-		return nil, fmt.Errorf("kind must be cage; headless browsing uses browser_open without screen")
-	}
 	opts := screen.CreateOptions{Name: in.Name, Width: w, Height: h, Mirror: in.Mirror, Owner: session.Current().Owner()}
-	rec, err := screen.Create(c, opts)
+	var rec *registry.Screen
+	switch {
+	case goos == "windows" && in.Kind == "windows-chrome":
+		if in.TaskID != "" {
+			return nil, fmt.Errorf("task_id is available only on Linux")
+		}
+		rec, err = s.createHeaded(c, opts)
+	case goos == "linux" && (in.Kind == "" || in.Kind == screen.KindCage):
+		rec, err = screen.Create(c, opts)
+	default:
+		return nil, fmt.Errorf("use kind=cage on Linux or kind=windows-chrome on Windows; headless Bare browsing uses browser_open")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -641,6 +653,10 @@ func (s *Server) screenCreate(in createIn) (*mcp.CallToolResult, error) {
 		"screen": rec.Name, "width": rec.Width, "height": rec.Height,
 		"workspace_mirror": rec.WorkspaceMirror, "renderer": rec.Renderer,
 		"note": "coordinates are screen pixels; call screen_destroy when done",
+	}
+	if rec.Headed {
+		out["kind"] = "windows-chrome"
+		out["note"] = "coordinates are page pixels; call screen_destroy when done"
 	}
 	if rec.MirrorNote != "" {
 		out["mirror_note"] = rec.MirrorNote
@@ -704,7 +720,11 @@ func (s *Server) screenList(in listIn) (*mcp.CallToolResult, error) {
 			continue
 		}
 		hb, _ := registry.Heartbeat(r.Name)
-		rows = append(rows, row{r.Name, r.Width, r.Height, r.State, r.Kind, mine, session.IsAlive(r.Owner, hb, s.cfg.SessionGrace), r.WorkspaceMirror, r.CreatedAt.Format(time.RFC3339)})
+		kind := r.Kind
+		if r.Headed {
+			kind = "windows-chrome"
+		}
+		rows = append(rows, row{r.Name, r.Width, r.Height, r.State, kind, mine, session.IsAlive(r.Owner, hb, s.cfg.SessionGrace), r.WorkspaceMirror, r.CreatedAt.Format(time.RFC3339)})
 	}
 	return textResult(rows), nil
 }

@@ -1,6 +1,8 @@
 package screen
 
 import (
+	"fmt"
+	"syscall"
 	"time"
 
 	"github.com/hexadecimil/offstage/internal/proc"
@@ -32,11 +34,22 @@ func headlessAlive(rec *registry.Screen) bool {
 // then removes its profile. The caller holds the lock.
 func destroyHeadless(rec *registry.Screen) error {
 	if headlessAlive(rec) {
-		proc.KillTree(rec.DebugPID)
+		if rec.Headed {
+			// The launcher closes the kill-on-close job when Chrome exits.
+			// Ending its root directly also avoids opening a taskkill console.
+			if err := proc.Kill(rec.DebugPID, syscall.SIGKILL); err != nil && headlessAlive(rec) {
+				return err
+			}
+		} else {
+			proc.KillTree(rec.DebugPID)
+		}
 		for deadline := time.Now().Add(3 * time.Second); headlessAlive(rec) && time.Now().Before(deadline); {
 			time.Sleep(50 * time.Millisecond)
 		}
-	} else if rec.DebugPID > 0 && proc.Kill(rec.DebugPID, 0) != nil {
+		if rec.Headed && headlessAlive(rec) {
+			return fmt.Errorf("Chrome process %d did not exit", rec.DebugPID)
+		}
+	} else if !rec.Headed && rec.DebugPID > 0 && proc.Kill(rec.DebugPID, 0) != nil {
 		// Chrome died, but its children may live on and write to the
 		// profile. No process has its pid, so the pid still names only
 		// Chrome's group, which the system does not reuse while it has members.
@@ -53,6 +66,9 @@ func destroyHeadless(rec *registry.Screen) error {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if rec.Headed && len(profileDirs(rec.Name)) != 0 {
+		return fmt.Errorf("could not remove Chrome profile for %s", rec.Name)
 	}
 	return registry.Delete(rec.Name)
 }
