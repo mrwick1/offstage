@@ -121,6 +121,9 @@ func (s *Server) callBare(ctx context.Context, name string, args map[string]any,
 		if err != nil {
 			return nil, err
 		}
+		if rec.Headed {
+			return nil, fmt.Errorf("use chrome_navigate, snapshot and act on a headed Chrome screen")
+		}
 		if rec.Kind == screen.KindHeadless {
 			return nil, fmt.Errorf("use browser_open without screen for a headless Bare session")
 		}

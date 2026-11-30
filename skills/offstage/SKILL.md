@@ -1,6 +1,6 @@
 ---
 name: offstage
-description: REQUIRED before launching any graphical application FOR YOURSELF (testing a UI, taking screenshots, driving an app, computer-use) on a Hyprland desktop, or in the Bare browser on Windows. Not for apps the human asked you to open for them: those go on their normal screens. Triggers - launch/open/test a GUI app, screenshot of an app, click/type in an app, computer-use, open_application, headless output.
+description: REQUIRED before launching any graphical application FOR YOURSELF (testing a UI, taking screenshots, driving an app, computer-use) on a Hyprland desktop, or testing a graphical app on Windows. Not for apps the human asked you to open for them: those go on their normal screens. Triggers - launch/open/test a GUI app, screenshot of an app, click/type in an app, computer-use, open_application, headless output.
 ---
 
 # offstage: your own screen, never the human's
@@ -32,8 +32,8 @@ installs nothing and asks them for a password for nothing. `cage_failed` means c
 ## Browser: Bare
 
 Bare is required and ships with offstage as `bare-mcp` and `bare-drive`.
-Use the `browser_*` tools of the offstage MCP server for all browser work.
-Do not launch Chrome or use it as a fallback. Report unsupported pages with
+Use the `browser_*` tools of the offstage MCP server by default.
+Report unsupported Bare pages with
 `report_issue`, area `bare`.
 
 1. Call `browser_open` with `url` and a unique `session`. It runs headlessly.
@@ -52,9 +52,13 @@ configured prefix can change the name you supplied. Use one browser session per 
 then call `screen_destroy`. Destroying the screen also closes its browser process.
 Use `record_start` with `crop: "none"` to record a visible browser screen.
 
-Headless sessions do not need `screen_create`. On Windows, only headless Bare
-sessions and `report_issue` are available. Native apps, mirrors, desktop input
-and recording are unavailable there. Chrome is not required on either platform.
+Headless Bare sessions need no `screen_create` or Chrome installation.
+On Windows, use headed Chrome only when the human asks for headed mode.
+Call `screen_create` with `kind: "windows-chrome"` from an interactive login.
+Pass the returned screen name to `chrome_navigate`, `snapshot`, `act`,
+`find`, and `screenshot`. Use `mirror` only when the human asks to watch.
+Call `screen_destroy` when finished. Native apps, desktop input, and recording
+are unavailable on Windows.
 
 The browser uses its own engine and protocol. It does not implement Chrome
 DevTools, Lighthouse, performance traces, heap snapshots or CDP emulation.

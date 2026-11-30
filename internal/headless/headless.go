@@ -1,4 +1,4 @@
-// Package headless is a headless Chrome driven only through the Chrome
+// Package headless runs Chrome driven only through the Chrome
 // DevTools Protocol. It implements screen.Surface, so the screen tools act
 // on it as they act on a Wayland screen.
 package headless
@@ -15,7 +15,9 @@ import (
 	"image/png"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,20 +30,22 @@ import (
 
 // Options configure Start. Zero values pick the defaults.
 type Options struct {
-	Chrome     string // path of the Chrome binary
-	Width      int    // default 1280
-	Height     int    // default 800
-	ProfileDir string // default: a new temp dir, removed on Close
-	Port       int    // DevTools port on 127.0.0.1; default: a free one
+	Chrome        string // path of the Chrome binary
+	Width         int    // default 1280
+	Height        int    // default 800
+	Headed        bool   // use a private Win32 desktop
+	ProfilePrefix string // prefix for a new temp profile
+	ProfileDir    string // default: a new temp dir, removed on Close
+	Port          int    // DevTools port on 127.0.0.1; default: a free one
 }
 
 // navigateTimeout bounds the wait for the load event.
 const navigateTimeout = 15 * time.Second
 
-// Browser is one headless Chrome and the page it drives.
+// Browser is one Chrome and the page it drives.
 type Browser struct {
 	pid         int
-	cmd         *exec.Cmd // nil when Attach found Chrome already running
+	stop        func() // nil when Attach found Chrome already running
 	conn        *cdp.Conn
 	port        int
 	width       int
@@ -94,7 +98,11 @@ func Start(ctx context.Context, o Options) (*Browser, error) {
 	b := &Browser{width: o.Width, height: o.Height, profile: o.ProfileDir,
 		loaded: make(chan string, 16), ids: map[string]uint32{}, targets: map[uint32]string{}}
 	if b.profile == "" {
-		d, err := os.MkdirTemp("", "offstage-headless-")
+		prefix := o.ProfilePrefix
+		if prefix == "" {
+			prefix = "offstage-headless-"
+		}
+		d, err := os.MkdirTemp("", prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +113,7 @@ func Start(ctx context.Context, o Options) (*Browser, error) {
 		return nil, err
 	}
 	b.port = o.Port
-	if b.port == 0 {
+	if b.port == 0 && !o.Headed {
 		p, err := screen.FreePort()
 		if err != nil {
 			b.removeProfile()
@@ -113,22 +121,68 @@ func Start(ctx context.Context, o Options) (*Browser, error) {
 		}
 		b.port = p
 	}
-	b.cmd = exec.Command(o.Chrome, "--headless=new", "--no-first-run", "--no-default-browser-check",
-		"--remote-debugging-port="+strconv.Itoa(b.port), "--user-data-dir="+b.profile,
-		fmt.Sprintf("--window-size=%d,%d", o.Width, o.Height), "about:blank")
-	proc.Detach(b.cmd)
-	if err := b.cmd.Start(); err != nil {
-		b.removeProfile()
-		return nil, fmt.Errorf("headless: start %s: %w", o.Chrome, err)
-	}
-	b.pid = b.cmd.Process.Pid
+	args := []string{o.Chrome, "--no-first-run", "--no-default-browser-check",
+		"--remote-debugging-port=" + strconv.Itoa(b.port), "--user-data-dir=" + b.profile,
+		fmt.Sprintf("--window-size=%d,%d", o.Width, o.Height), "about:blank"}
 	b.exited = make(chan struct{})
-	go func() { b.cmd.Wait(); close(b.exited) }()
+	var err error
+	if o.Headed {
+		b.pid, b.stop, err = startHeaded(args, b.exited)
+	} else {
+		cmd := exec.Command(args[0], append([]string{"--headless=new"}, args[1:]...)...)
+		proc.Detach(cmd)
+		if err = cmd.Start(); err == nil {
+			b.pid = cmd.Process.Pid
+			go func() { _ = cmd.Wait(); close(b.exited) }()
+		}
+	}
+	if err != nil {
+		b.removeProfile()
+		return nil, fmt.Errorf("start Chrome: %w", err)
+	}
+	if b.port == 0 {
+		if err := b.waitForPort(ctx); err != nil {
+			b.Close()
+			return nil, err
+		}
+	}
 	if err := b.attach(ctx); err != nil {
 		b.Close()
 		return nil, err
 	}
+	if o.Headed {
+		if _, err := b.conn.CallFor(ctx, 15*time.Second, b.session, "Emulation.setDeviceMetricsOverride", map[string]any{
+			"width": o.Width, "height": o.Height, "deviceScaleFactor": 1, "mobile": false,
+		}); err != nil {
+			b.Close()
+			return nil, err
+		}
+	}
 	return b, nil
+}
+
+func (b *Browser) waitForPort(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		data, err := os.ReadFile(filepath.Join(b.profile, "DevToolsActivePort"))
+		if err == nil {
+			port, _, _ := strings.Cut(string(data), "\n")
+			if p, err := strconv.Atoi(strings.TrimSpace(port)); err == nil && p > 0 && p <= 65535 {
+				b.port = p
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for Chrome DevTools port: %w", ctx.Err())
+		case <-b.exited:
+			return errors.New("Chrome exited before publishing its DevTools port")
+		case <-ticker.C:
+		}
+	}
 }
 
 // Attach drives a Chrome that Start launched, maybe in another process: pid
@@ -244,7 +298,11 @@ func (b *Browser) Close() error {
 		if b.conn != nil {
 			b.conn.Close()
 		}
-		proc.KillTree(b.pid)
+		if b.stop != nil {
+			b.stop()
+		} else {
+			proc.KillTree(b.pid)
+		}
 		if b.exited != nil {
 			<-b.exited
 		}

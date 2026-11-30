@@ -20,21 +20,20 @@ func toolNames(t *testing.T) []string {
 	return names
 }
 
-// Off Linux the server registers the headless tools and no others.
+// Windows exposes the Chrome page tools and excludes desktop tools.
 func TestToolsOffLinux(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	previous := goos
 	goos = "windows"
-	t.Cleanup(func() { goos = "linux" })
+	t.Cleanup(func() { goos = previous })
 	got := toolNames(t)
-	if len(got) != len(offLinux) {
-		t.Errorf("%d tools, want %d: %v", len(got), len(offLinux), got)
-	}
-	for name := range offLinux {
+	for _, name := range []string{"report_issue", "screen_create", "screen_destroy", "screen_list", "chrome_navigate",
+		"mirror", "screenshot", "snapshot", "act", "find", "click", "type"} {
 		if !slices.Contains(got, name) {
 			t.Errorf("tool %s missing", name)
 		}
 	}
-	for _, name := range []string{"app_launch", "mirror", "setup", "batch", "clipboard_get", "desktop_key", "notify_list", "windows"} {
+	for _, name := range []string{"app_launch", "setup", "batch", "clipboard_get", "desktop_key", "notify_list", "windows"} {
 		if slices.Contains(got, name) {
 			t.Errorf("tool %s registered off Linux", name)
 		}
@@ -42,8 +41,9 @@ func TestToolsOffLinux(t *testing.T) {
 }
 
 func TestInstructionsOffLinux(t *testing.T) {
+	previous := goos
 	goos = "windows"
-	t.Cleanup(func() { goos = "linux" })
+	t.Cleanup(func() { goos = previous })
 	cs := connect(t)
 	if got := cs.InitializeResult().Instructions; !strings.Contains(got, "Bare") || strings.Contains(got, "app_launch") {
 		t.Errorf("instructions: %q", got)

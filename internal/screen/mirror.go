@@ -5,12 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/hexadecimil/offstage/internal/hypr"
+	"github.com/hexadecimil/offstage/internal/lock"
 	"github.com/hexadecimil/offstage/internal/proc"
 	"github.com/hexadecimil/offstage/internal/registry"
 	"github.com/hexadecimil/offstage/internal/session"
@@ -73,6 +75,20 @@ func WriteMirror(name string, st MirrorState) error {
 // puts new windows. One mirror per screen: a second request while one runs
 // is a no-op.
 func StartMirror(c *Ctx, rec *registry.Screen, exe string, useSystemd bool) error {
+	if rec.Headed && runtime.GOOS == "windows" {
+		release, err := lock.Acquire(10 * time.Second)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if !Alive(rec) {
+			return fmt.Errorf("Chrome screen %s has closed", rec.Name)
+		}
+		if _, alive := ReadMirror(rec.Name); alive {
+			return nil
+		}
+		return startWindowsMirror(rec, exe)
+	}
 	if err := RefuseHeadless(rec, "mirror"); err != nil {
 		return err
 	}

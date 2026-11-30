@@ -35,7 +35,7 @@ On Linux, create an offstage screen and pass `screen` to every browser call to
 show the session there. offstage routes its Wayland connection into that screen.
 The mirror and screen recording work with this visible browser. Use one browser
 session per screen and `crop: "none"` for recording. Destroying the screen closes
-its browser process. On Windows, browser sessions are headless.
+its browser process. Bare runs headlessly on Windows.
 
 Bare uses its own engine. Chrome DevTools, Lighthouse, CDP emulation, performance
 traces and heap snapshots are not part of this browser interface. Use Bare's
@@ -99,9 +99,9 @@ offstage setup && offstage config && offstage doctor
 
 ## Windows
 
-Windows runs the bundled Bare browser headlessly. It does not open a window on
-your desktop or require Chrome. Native apps, desktop tools and recording are
-unavailable on Windows.
+Windows runs the bundled Bare browser headlessly by default. You can opt in to
+headed Chrome on a private Windows desktop if Chrome is installed. Native apps,
+desktop tools, and recording are unavailable on Windows.
 
 Install from PowerShell. It needs no admin rights and changes no system
 setting:
@@ -118,8 +118,15 @@ Claude Code plugin also works: its launcher runs the same script.
 
 - **Tools**: the `browser_*` tools and `report_issue`.
 - **Needs**: the bundled `bare-mcp.exe` and `bare-drive.exe`.
-- Browser sessions end when the MCP server stops. Close each session with
+- Bare sessions end when the MCP server stops. Close each session with
   `browser_close` before handing back.
+
+For headed Chrome, start Offstage from a signed-in Windows desktop session.
+Call `screen_create` with `{"kind":"windows-chrome"}`. Pass the returned screen
+name to `chrome_navigate` and the page tools (`snapshot`, `act`, and
+`screenshot`). To watch, run `offstage mirror <screen>`. The window shows a
+read-only view of the page. Close it any time. Call `screen_destroy` to close
+Chrome and remove its temporary profile.
 
 ## Agents
 
