@@ -65,6 +65,14 @@ DevTools, Lighthouse, performance traces, heap snapshots or CDP emulation.
 Do not call `devtools_*` for Bare. Use viewport `width` and `height` on browser
 session creation when testing another screen size.
 
+Bare does not load web fonts. It draws all text with three built-in faces:
+Noto Sans, Noto Serif and Noto Sans Mono. A `@font-face` rule, `next/font` or
+Google Fonts has no effect on the rendered text. `getComputedStyle().fontFamily`
+returns only `sans-serif`, `serif` or `monospace`. `document.fonts` lists only
+faces that a script adds with `FontFace`. Bare screenshots and these values
+cannot check font families. Say so in your result. Do not report this limit as
+a Bare problem.
+
 `offstage browser` serves Bare's native MCP protocol on stdin/stdout for a
 standalone client. The former `offstage browser [screen] [url]` command is removed.
 Use only offstage's `browser_*` tools. If a standalone `bare` MCP server is
