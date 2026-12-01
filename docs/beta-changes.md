@@ -6,6 +6,25 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.0-beta.20 (2026-12-02)
+
+- New (Windows): an opt-in headed Chrome screen on a private desktop. Call
+  `screen_create` with `{"kind":"windows-chrome"}`, then `chrome_navigate`.
+  Run `offstage mirror <screen>` to watch the page. Your own desktop, focus
+  and cursor stay untouched.
+- Docs (Linux and Windows, OFS-71): the offstage skill now says that Bare
+  does not load web fonts. Bare draws all text with three built-in faces. A
+  font check that shows only the generic family is expected, not a bug.
+- Bare v0.1.24 rolls out with this build (Linux and Windows). A custom
+  checkbox now matches by its wrapping label (OFS-70). A page scrolls to the
+  URL fragment after a load and after a fragment navigation (OFS-69). A
+  reused DOM node no longer keeps the class list of the old node (OFS-68).
+  Same-origin popup callbacks now reach the opener, element matches are
+  ranked better, and an idle page uses less CPU and memory.
+- Retest: on Windows, a `windows-chrome` screen with a mirror; in Bare, a
+  checkbox inside a label, a link to `#section` on a long page, and a page
+  that rebuilds a list in place.
+
 ## v0.11.0-beta.19 (2026-11-28)
 
 - Fix (Linux and Windows, OFS-65): a Bare call refused for wrong arguments
