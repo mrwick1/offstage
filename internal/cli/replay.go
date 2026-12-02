@@ -205,9 +205,6 @@ func bareSteps(j []report.JournalEntry, browser string) string {
 			line = "# " + strings.TrimSpace(en.Tool+" "+en.Op)
 		case ref:
 			line = fmt.Sprintf("# %s: find the element by its name (%s)", strings.Replace(en.Loc, "=", " ", 1), en.Op)
-			if en.Op == "type" || en.Op == "fill" {
-				n++
-			}
 		case en.Op == "goto" && en.URL != "":
 			line = "goto " + en.URL
 		case en.Op == "click" && en.Loc != "":
@@ -215,7 +212,10 @@ func bareSteps(j []report.JournalEntry, browser string) string {
 		case (en.Op == "type" || en.Op == "fill") && en.Loc != "":
 			line = "fill " + en.Loc + " " + text()
 		case en.Op == "press" && en.Key != "":
-			line = strings.TrimSpace("press " + en.Loc + " " + en.Key)
+			line = "press " + en.Key
+			if en.Loc != "" {
+				line = "press " + en.Loc + " " + en.Key
+			}
 		case en.Op == "scroll" && en.DY != 0:
 			target := en.Loc
 			if target == "" {
