@@ -156,3 +156,37 @@ func TestSelfUpdateNoRestartForCodex(t *testing.T) {
 		t.Fatalf("notice = %v", n)
 	}
 }
+
+// fakeBare connects a stand-in Bare whose sessions tool returns reply.
+func fakeBare(t *testing.T, reply string) *mcp.ClientSession {
+	t.Helper()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "bare", Version: "0"}, nil)
+	srv.AddTool(&mcp.Tool{Name: "sessions", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: reply}}}, nil
+		})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func TestBusyGateBareSession(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	s := newServer(config.Default())
+	quiet(s)
+	s.bare = map[string]*mcp.ClientSession{"": fakeBare(t, "no live sessions")}
+	if r := s.busy(context.Background()); r != "" {
+		t.Fatalf("Bare with no live session blocked: %q", r)
+	}
+	s.bare[""] = fakeBare(t, "main  http://127.0.0.1/  live")
+	if r := s.busy(context.Background()); r != "a browser session" {
+		t.Fatalf("a live Bare session did not block: %q", r)
+	}
+}
