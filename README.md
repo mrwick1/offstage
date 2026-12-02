@@ -209,6 +209,11 @@ fails and 2 when the run could not start (bad arguments, missing folder, no
 Bare). `--junit FILE` writes a JUnit XML file with one testcase for each
 `NAME.steps`. The command works on Linux and Windows.
 
+An agent saves a manual check as a test with `browser_save_test` (`path` of a
+`.steps` file, optional `from` and `overwrite`). It writes the successful Bare
+calls of the session and the `expect` lines the agent passed. Typed text stays
+out of the file: `fill` lines use `${TEXT_N}`, so pass those as `vars`.
+
 ## Configuration
 
 A screen is a virtual monitor of `width` × `height` pixels. Screenshots have
