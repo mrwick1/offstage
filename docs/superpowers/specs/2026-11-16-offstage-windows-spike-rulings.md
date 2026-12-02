@@ -135,3 +135,35 @@ An earlier run had a notification toast as the foreground window, and a second r
 ### Ruling
 
 On the human's desktop, launch and capture work for every app tested, without a touch on the focus or cursor. Input is the open problem. UIA actions take the foreground, so keys that the human types at that moment can go to the agent's app. Window messages do not take the foreground, but they work only for some apps (see spike B2). Next probe: `WS_EX_NOACTIVATE` on the agent's windows before a UIA action, and the native UIA COM client.
+
+## Spike M2: one action at a time, with focus fixes (2026-12-02)
+
+Changes from spike M, after a review: a `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` hook replaces the 20 ms poll for the foreground, and it writes each event to `focus.jsonl` at once. The human stand-in stays on top. It types a key every 150 ms, clicks itself every second and counts the keys that reach it. The helper `act/` runs one action per step through the native UIA client (FlaUI UIA3) or window messages. Each step waits 1.5 s first, so the human stand-in takes the focus back. A step counts as a steal when a foreground event for an agent window falls between the step's start and 400 ms after its call. Plans: `plan.json` (10 trials per row, 5 for Settings) and `plan-idle.json` (3 trials, after 215 s without human input). Run: `spike-m.exe -plan plan.json`.
+
+Two earlier runs of this probe do not count. In the first, the report was lost when the run was stopped. In the second, the human stand-in never got the focus back.
+
+### Results (last run)
+
+| Action | No fix | `WS_EX_NOACTIVATE` on the top-level window | `EnableWindow(FALSE)` |
+| --- | --- | --- | --- |
+| Calculator UIA `Invoke` | 10/10 steals | 0/10 steals, action works | 10/10 steals, action works |
+| WPF UIA `Invoke` | 10/10 steals | 0/10 steals, action works | 10/10 steals, action works |
+| WPF UIA `SetValue` | 10/10 steals | not tested | not tested |
+| Notepad UIA `SetValue` | 10/10 steals | 0/10 steals, action works | not tested |
+| Settings UIA `SelectionItem.Select` | 5/5 steals | not tested: the lookup found an element without the pattern | not tested |
+| WinForms UIA `Invoke` (native client) | 10/10 steals | not tested | not tested |
+| WinForms UIA `LegacyIAccessible.DoDefaultAction` | 0/10 steals, action works | | |
+| WinForms `BM_CLICK` | 0/10 steals, action works | | |
+| Notepad posted `WM_CHAR` | 0/10 steals, action works | | |
+| UIA lookup only (Calculator, WPF) | 0/20 steals | | |
+
+- A steal comes 1 to 10 ms after the UIA call.
+- Launch: each of the 6 apps with a window took the foreground when it started, even with `SW_SHOWNOACTIVATE`, while the human stand-in was active and on top. Every app ignored `STARTF_USEPOSITION` with x = -4000 and first appeared on the screen. Spike M run 3 saw no launch steal with an idle human. The cause of the difference is not known.
+- Keys: the human stand-in sent 2283 keys and received 2065. The other 218 went to the agent's apps during launches and unfixed UIA actions.
+- Idle (215 s without human input): Calculator `Invoke` without a fix took the foreground. WPF `Invoke` with `WS_EX_NOACTIVATE`, `BM_CLICK` and `WM_CHAR` did not. 3 trials each.
+- The cursor did not move in any run.
+- Not tested: 100 trials per row, hardware input, a GPU, more than one monitor, DPI scaling, owned dialogs that an action opens.
+
+### Ruling
+
+`WS_EX_NOACTIVATE` on the agent's top-level window stops the UIA focus steal in this VM, and the actions still work. Window messages and `LegacyIAccessible.DoDefaultAction` do not steal. `EnableWindow(FALSE)` does not help. Launch is the open problem: apps take the foreground and show on the screen when they start.

@@ -1,0 +1,6 @@
+[
+  {"label":"idle calc invoke","win":"^Calculator$","id":"num7Button","method":"invoke","fix":"none","read_id":"CalculatorResults","repeat":3,"gap_ms":1500},
+  {"label":"idle wpf invoke noactivate","win":"^wpf-","name":"Tap","method":"invoke","fix":"noactivate","repeat":3,"gap_ms":1500},
+  {"label":"idle winforms bmclick","win":"^wf-","name":"Press","method":"bmclick","fix":"none","repeat":3,"gap_ms":1500},
+  {"label":"idle notepad wmchar","win":"Notepad$","type":"Document","method":"wmchar","fix":"none","value":"i","repeat":3,"gap_ms":1500}
+]

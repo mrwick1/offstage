@@ -34,26 +34,31 @@ var (
 	user32 = windows.NewLazySystemDLL("user32.dll")
 	gdi32  = windows.NewLazySystemDLL("gdi32.dll")
 
-	pEnumWindows         = user32.NewProc("EnumWindows")
-	pEnumChildWindows    = user32.NewProc("EnumChildWindows")
-	pIsWindowVisible     = user32.NewProc("IsWindowVisible")
-	pGetWindowText       = user32.NewProc("GetWindowTextW")
-	pGetClassName        = user32.NewProc("GetClassNameW")
-	pGetWindowRect       = user32.NewProc("GetWindowRect")
-	pGetWindowThreadPID  = user32.NewProc("GetWindowThreadProcessId")
-	pSetWindowPos        = user32.NewProc("SetWindowPos")
-	pPrintWindow         = user32.NewProc("PrintWindow")
-	pGetDC               = user32.NewProc("GetDC")
-	pReleaseDC           = user32.NewProc("ReleaseDC")
-	pPostMessage         = user32.NewProc("PostMessageW")
-	pSendMessageTimeout  = user32.NewProc("SendMessageTimeoutW")
-	pGetCursorPos        = user32.NewProc("GetCursorPos")
-	pGetForegroundWindow = user32.NewProc("GetForegroundWindow")
-	pCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
-	pCreateDIBSection    = gdi32.NewProc("CreateDIBSection")
-	pSelectObject        = gdi32.NewProc("SelectObject")
-	pDeleteObject        = gdi32.NewProc("DeleteObject")
-	pDeleteDC            = gdi32.NewProc("DeleteDC")
+	pEnumWindows          = user32.NewProc("EnumWindows")
+	pEnumChildWindows     = user32.NewProc("EnumChildWindows")
+	pIsWindowVisible      = user32.NewProc("IsWindowVisible")
+	pGetWindowText        = user32.NewProc("GetWindowTextW")
+	pGetClassName         = user32.NewProc("GetClassNameW")
+	pGetWindowRect        = user32.NewProc("GetWindowRect")
+	pGetWindowThreadPID   = user32.NewProc("GetWindowThreadProcessId")
+	pSetWindowPos         = user32.NewProc("SetWindowPos")
+	pPrintWindow          = user32.NewProc("PrintWindow")
+	pGetDC                = user32.NewProc("GetDC")
+	pReleaseDC            = user32.NewProc("ReleaseDC")
+	pPostMessage          = user32.NewProc("PostMessageW")
+	pSendMessageTimeout   = user32.NewProc("SendMessageTimeoutW")
+	pGetCursorPos         = user32.NewProc("GetCursorPos")
+	pGetForegroundWindow  = user32.NewProc("GetForegroundWindow")
+	pSetWinEventHook      = user32.NewProc("SetWinEventHook")
+	pUnhookWinEvent       = user32.NewProc("UnhookWinEvent")
+	pGetMessage           = user32.NewProc("GetMessageW")
+	pPostThreadMessage    = user32.NewProc("PostThreadMessageW")
+	pSystemParametersInfo = user32.NewProc("SystemParametersInfoW")
+	pCreateCompatibleDC   = gdi32.NewProc("CreateCompatibleDC")
+	pCreateDIBSection     = gdi32.NewProc("CreateDIBSection")
+	pSelectObject         = gdi32.NewProc("SelectObject")
+	pDeleteObject         = gdi32.NewProc("DeleteObject")
+	pDeleteDC             = gdi32.NewProc("DeleteDC")
 )
 
 const (
@@ -67,6 +72,7 @@ const (
 	swpNoActivate       = 0x0010
 	hwndBottom          = 1
 	startfUseShowWindow = 0x1
+	startfUsePosition   = 0x4
 	swShowNoActivate    = 4
 	createNoWindow      = 0x08000000
 )
@@ -95,6 +101,7 @@ type shot struct {
 
 type event struct {
 	T     int64  `json:"t_ms"`
+	Unix  int64  `json:"unix_ms"`
 	Phase string `json:"phase"`
 	What  string `json:"what"`
 }
@@ -133,6 +140,20 @@ func errf(f string, a ...any) {
 }
 
 func setPhase(p string) { mu.Lock(); phase = p; mu.Unlock() }
+
+var events *os.File
+
+var offX = int32(-4000)
+
+// record adds a focus or cursor event and appends it to focus.jsonl at once,
+// so a killed run keeps it. The caller holds mu.
+func record(e event) {
+	r.Focus = append(r.Focus, e)
+	if events != nil {
+		b, _ := json.Marshal(e)
+		events.Write(append(b, '\n'))
+	}
+}
 
 func exeOf(pid uint32) string {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
@@ -182,7 +203,7 @@ func monitor(stop chan struct{}) {
 			if first || pt != lastPt {
 				what += fmt.Sprintf(" cursor %d,%d", pt[0], pt[1])
 			}
-			r.Focus = append(r.Focus, event{time.Since(start).Milliseconds(), phase, strings.TrimSpace(what)})
+			record(event{time.Since(start).Milliseconds(), time.Now().UnixMilli(), phase, strings.TrimSpace(what)})
 			mu.Unlock()
 			lastFg, lastPt, first = fg, pt, false
 		}
@@ -190,9 +211,48 @@ func monitor(stop chan struct{}) {
 	}
 }
 
+// hook records every foreground change with a WinEvent hook, which a poll
+// can miss. It runs until stop closes.
+func hook(stop chan struct{}) {
+	runtime.LockOSThread()
+	cb := windows.NewCallback(func(_, _, hwnd, _, _, _, _ uintptr) uintptr {
+		d := describe(hwnd)
+		mu.Lock()
+		record(event{time.Since(start).Milliseconds(), time.Now().UnixMilli(), phase, "hook foreground " + d})
+		mu.Unlock()
+		return 0
+	})
+	const eventSystemForeground = 3
+	h, _, _ := pSetWinEventHook.Call(eventSystemForeground, eventSystemForeground, 0, cb, 0, 0, 0)
+	if h == 0 {
+		errf("SetWinEventHook failed")
+		return
+	}
+	defer pUnhookWinEvent.Call(h)
+	tid := windows.GetCurrentThreadId()
+	go func() { <-stop; pPostThreadMessage.Call(uintptr(tid), 0x0012, 0, 0) }()
+	var msg [48]byte
+	for {
+		if ret, _, _ := pGetMessage.Call(uintptr(unsafe.Pointer(&msg[0])), 0, 0, 0); ret == 0 || int32(ret) == -1 {
+			return
+		}
+	}
+}
+
+// act runs one plan with the act helper (native UIA and window messages).
+func act(plan, label string) {
+	setPhase(label)
+	o, err := run([]string{filepath.Join(here, "act", "act.exe"), filepath.Join(here, plan),
+		filepath.Join(out, "act-"+label+".jsonl")}, 30*time.Minute)
+	if err != nil {
+		errf("act %s: %v %s", label, err, o)
+	}
+}
+
 // launch starts argv without activation. noWindow hides a console.
 func launch(argv []string, noWindow bool) (windows.Handle, uint32, error) {
-	si := &windows.StartupInfo{Flags: startfUseShowWindow, ShowWindow: swShowNoActivate}
+	// Ask for an off-screen position from the first frame. Apps may ignore it.
+	si := &windows.StartupInfo{Flags: startfUseShowWindow | startfUsePosition, ShowWindow: swShowNoActivate, X: uint32(offX), Y: 100}
 	si.Cb = uint32(unsafe.Sizeof(*si))
 	pi := &windows.ProcessInformation{}
 	var flags uint32
@@ -387,14 +447,19 @@ func uia(label string, ops ...op) []map[string]any {
 
 func main() {
 	flag.StringVar(&out, "out", `C:\spike-m`, "output directory")
+	plan := flag.String("plan", "", "run this act plan instead of the UIA batch, then an idle phase")
+	idlePlan := flag.String("idle-plan", "plan-idle.json", "act plan for the idle phase")
+	idleWait := flag.Duration("idle-wait", 215*time.Second, "no human input this long before the idle plan (default lock timeout is 200 s)")
 	flag.Parse()
 	os.MkdirAll(out, 0o755)
+	events, _ = os.Create(filepath.Join(out, "focus.jsonl"))
 	exe, _ := os.Executable()
 	here = filepath.Dir(exe)
 	defer write()
 
 	ps := `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
 	stop := make(chan struct{})
+	go hook(stop) // first: the human window's activation checks that the hook works
 	human := startHuman(ps)
 	r.Checks["human window"] = describe(human)
 	go monitor(stop)
@@ -441,6 +506,8 @@ func main() {
 			}
 			if hit != 0 {
 				_, wd, ht := size(hit)
+				rc0, _, _ := size(hit)
+				r.Checks["first position "+a.name] = fmt.Sprintf("%d,%d", rc0.L, rc0.T)
 				w := &win{Name: a.name, HWND: hit, Title: text(hit, pGetWindowText), Class: text(hit, pGetClassName), Exe: exeOf(pidOf(hit)), W: wd, H: ht}
 				ok, _, e := pSetWindowPos.Call(hit, hwndBottom, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 				w.Placed = fmt.Sprintf("bottom after %s ok=%d %v", time.Since(t).Round(time.Millisecond), ok, e)
@@ -463,7 +530,7 @@ func main() {
 	capture(ws, "bottom")
 
 	setPhase("offscreen")
-	off := int32(-4000)
+	off := offX
 	for _, w := range ws {
 		ok, _, e := pSetWindowPos.Call(w.HWND, 0, uintptr(uint32(off)), 100, 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
 		rc, _, _ := size(w.HWND)
@@ -472,6 +539,71 @@ func main() {
 	time.Sleep(time.Second)
 	capture(ws, "offscreen")
 
+	if *plan != "" {
+		act(*plan, "act")
+		// Idle: no human input for longer than the foreground lock timeout.
+		write()
+		var lock uint32
+		ok, _, e := pSystemParametersInfo.Call(0x2000, 0, uintptr(unsafe.Pointer(&lock)), 0)
+		r.Checks["foreground lock timeout ms (SPI)"] = fmt.Sprintf("%d ok=%d %v", lock, ok, e)
+		os.WriteFile(filepath.Join(out, "idle"), nil, 0o644)
+		setPhase("idle-wait")
+		time.Sleep(*idleWait)
+		act(*idlePlan, "idle")
+		os.Remove(filepath.Join(out, "idle"))
+		time.Sleep(1500 * time.Millisecond)
+		b, _ := os.ReadFile(filepath.Join(out, "human.json"))
+		r.Checks["human keys"] = strings.TrimSpace(string(b))
+		capture(ws, "after-act")
+	} else {
+		batch(ws)
+	}
+
+	// Cleanup: close each window, then end the processes that own them,
+	// except shared shell hosts.
+	setPhase("cleanup")
+	for _, w := range ws {
+		pPostMessage.Call(w.HWND, wmClose, 0, 0)
+	}
+	time.Sleep(3 * time.Second)
+	shared := map[string]bool{"explorer.exe": true, "ApplicationFrameHost.exe": true}
+	for _, w := range ws {
+		owners := []uintptr{w.HWND}
+		owners = append(owners, children(w.HWND)...)
+		for _, h := range owners {
+			pid := pidOf(h)
+			e := exeOf(pid)
+			if e == "?" || shared[e] || !strings.HasSuffix(strings.ToLower(e), ".exe") {
+				continue
+			}
+			if e == "powershell.exe" || e == "Notepad.exe" || e == "mspaint.exe" || e == "CalculatorApp.exe" || e == "SystemSettings.exe" || e == "charmap.exe" {
+				err := exec.Command("taskkill", "/F", "/PID", fmt.Sprint(pid)).Run()
+				r.Cleanup = append(r.Cleanup, fmt.Sprintf("%s: %s pid %d err %v", w.Name, e, pid, err))
+				break
+			}
+		}
+	}
+	time.Sleep(2 * time.Second)
+	for _, h := range tops() {
+		found := false
+		for _, w := range ws {
+			if w.HWND == h {
+				found = true
+			}
+		}
+		if found {
+			r.Leftover = append(r.Leftover, describe(h))
+		}
+	}
+	setPhase("end")
+	pPostMessage.Call(human, wmClose, 0, 0)
+	time.Sleep(500 * time.Millisecond)
+	close(stop)
+	time.Sleep(100 * time.Millisecond)
+}
+
+// batch is the UIA batch and message test of the first runs of spike M.
+func batch(ws []*win) {
 	// Act through UI Automation only.
 	uia("act",
 		op{Op: "tops"},
@@ -526,48 +658,6 @@ func main() {
 		op{Op: "tops"},
 	)
 	capture(ws, "after-act")
-
-	// Cleanup: close each window, then end the processes that own them,
-	// except shared shell hosts.
-	setPhase("cleanup")
-	for _, w := range ws {
-		pPostMessage.Call(w.HWND, wmClose, 0, 0)
-	}
-	time.Sleep(3 * time.Second)
-	shared := map[string]bool{"explorer.exe": true, "ApplicationFrameHost.exe": true}
-	for _, w := range ws {
-		owners := []uintptr{w.HWND}
-		owners = append(owners, children(w.HWND)...)
-		for _, h := range owners {
-			pid := pidOf(h)
-			e := exeOf(pid)
-			if e == "?" || shared[e] || !strings.HasSuffix(strings.ToLower(e), ".exe") {
-				continue
-			}
-			if e == "powershell.exe" || e == "Notepad.exe" || e == "mspaint.exe" || e == "CalculatorApp.exe" || e == "SystemSettings.exe" || e == "charmap.exe" {
-				err := exec.Command("taskkill", "/F", "/PID", fmt.Sprint(pid)).Run()
-				r.Cleanup = append(r.Cleanup, fmt.Sprintf("%s: %s pid %d err %v", w.Name, e, pid, err))
-				break
-			}
-		}
-	}
-	time.Sleep(2 * time.Second)
-	for _, h := range tops() {
-		found := false
-		for _, w := range ws {
-			if w.HWND == h {
-				found = true
-			}
-		}
-		if found {
-			r.Leftover = append(r.Leftover, describe(h))
-		}
-	}
-	setPhase("end")
-	pPostMessage.Call(human, wmClose, 0, 0)
-	time.Sleep(500 * time.Millisecond)
-	close(stop)
-	time.Sleep(100 * time.Millisecond)
 }
 
 // startHuman opens the stand-in for the human's window. That window makes its

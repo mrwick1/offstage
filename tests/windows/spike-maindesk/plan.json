@@ -1,0 +1,19 @@
+[
+  {"label":"calc lookup","win":"^Calculator$","id":"num7Button","method":"lookup","fix":"none","repeat":10,"gap_ms":1500},
+  {"label":"calc invoke","win":"^Calculator$","id":"num7Button","method":"invoke","fix":"none","read_id":"CalculatorResults","repeat":10,"gap_ms":1500},
+  {"label":"calc invoke noactivate","win":"^Calculator$","id":"num7Button","method":"invoke","fix":"noactivate","read_id":"CalculatorResults","repeat":10,"gap_ms":1500},
+  {"label":"calc invoke disable","win":"^Calculator$","id":"num7Button","method":"invoke","fix":"disable","read_id":"CalculatorResults","repeat":10,"gap_ms":1500},
+  {"label":"wpf lookup","win":"^wpf-","name":"Tap","method":"lookup","fix":"none","repeat":10,"gap_ms":1500},
+  {"label":"wpf invoke","win":"^wpf-","name":"Tap","method":"invoke","fix":"none","repeat":10,"gap_ms":1500},
+  {"label":"wpf invoke noactivate","win":"^wpf-","name":"Tap","method":"invoke","fix":"noactivate","repeat":10,"gap_ms":1500},
+  {"label":"wpf invoke disable","win":"^wpf-","name":"Tap","method":"invoke","fix":"disable","repeat":10,"gap_ms":1500},
+  {"label":"wpf set","win":"^wpf-","name":"wpfbox","method":"set","fix":"none","value":"uia3-wpf","repeat":10,"gap_ms":1500},
+  {"label":"notepad set","win":"Notepad$","type":"Document","method":"set","fix":"none","value":"uia3-np","repeat":10,"gap_ms":1500},
+  {"label":"notepad set noactivate","win":"Notepad$","type":"Document","method":"set","fix":"noactivate","value":"uia3-np","repeat":10,"gap_ms":1500},
+  {"label":"notepad wmchar","win":"Notepad$","type":"Document","method":"wmchar","fix":"none","value":"k","repeat":10,"gap_ms":1500},
+  {"label":"winforms invoke","win":"^wf-","name":"Press","method":"invoke","fix":"none","repeat":10,"gap_ms":1500},
+  {"label":"winforms legacy","win":"^wf-","name":"Press","method":"legacy","fix":"none","repeat":10,"gap_ms":1500},
+  {"label":"winforms bmclick","win":"^wf-","name":"Press","method":"bmclick","fix":"none","repeat":10,"gap_ms":1500},
+  {"label":"settings select","win":"^Settings$","name":"Bluetooth & devices","method":"select","fix":"none","repeat":5,"gap_ms":1500},
+  {"label":"settings select noactivate","win":"^Settings$","name":"System","method":"select","fix":"noactivate","repeat":5,"gap_ms":1500}
+]
