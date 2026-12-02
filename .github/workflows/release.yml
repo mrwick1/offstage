@@ -13,6 +13,13 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: make dist
+      # offstage-apps.exe, the native app helper of windows-apps screens.
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 9.0.x }
+      - run: |
+          dotnet publish cmd/offstage-apps -c Release -o build/apps
+          cp build/apps/offstage-apps.exe dist/offstage-apps-windows-amd64.exe
+          cd dist && sha256sum offstage-apps-windows-amd64.exe >> SHA256SUMS
       # The annotated tag's message is the release text, followed by the
       # generated list of changes. checkout leaves a lightweight tag in
       # place of the annotated one, so the real tag is fetched again first.

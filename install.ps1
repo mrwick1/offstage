@@ -5,6 +5,8 @@
 # What it does, in order:
 #   1. downloads offstage.exe from the GitHub release, checks it against the
 #      SHA256SUMS published with it, and puts it in %LOCALAPPDATA%\offstage\bin.
+#      offstage-apps.exe, the native app helper of windows-apps screens, comes
+#      from the same release into the same directory.
 #   2. writes the configuration file with the defaults (an existing file stays).
 #   3. registers the MCP server with the agents it finds: Claude Code and Codex.
 #      bare, the e2e browser, comes with it: bare-mcp.exe and bare-drive.exe
@@ -29,6 +31,7 @@ $Repo = if ($env:OFFSTAGE_REPO) { $env:OFFSTAGE_REPO } else { 'mrwick1/offstage'
 $Dir = Join-Path $env:LOCALAPPDATA 'offstage'
 $BinDir = if ($env:OFFSTAGE_BIN_DIR) { $env:OFFSTAGE_BIN_DIR } else { Join-Path $Dir 'bin' }
 $Exe = Join-Path $BinDir 'offstage.exe'
+$Apps = Join-Path $BinDir 'offstage-apps.exe'
 $BareMcp = Join-Path $BinDir 'bare-mcp.exe'
 $BareDrive = Join-Path $BinDir 'bare-drive.exe'
 # The bare release: 'latest' is the newest one. Keep the default equal to the
@@ -76,33 +79,41 @@ function Test-Older($a, $b) {
 function Install-Binary {
   $want = Get-Want
   $have = if (Test-Path $Exe) { try { (& $Exe version | Select-Object -First 1) } catch { '' } }
-  if ($have -eq $want) { Say "offstage $want already in $BinDir"; return }
+  # The helper comes with each offstage.exe. An install from before the helper gets it alone.
+  $assets = @(, @('offstage-apps-windows-amd64.exe', $Apps))
+  if ($have -eq $want) {
+    if (Test-Path $Apps) { Say "offstage $want already in $BinDir"; return }
+  } else { $assets += , @('offstage-windows-amd64.exe', $Exe) }
   # The launcher runs this at every start: leave a build from source and a newer release alone.
   # A release tag may carry a prerelease suffix (v0.11.0-beta.8). A build from a
   # checkout (git describe: vX.Y.Z-N-gHASH) has a second dash and does not match.
-  if ($BinaryOnly -and $have) {
+  if ($BinaryOnly -and $have -and $have -ne $want) {
     if ($have -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$' -or -not (Test-Older $have $want)) { return }
   }
-  $asset = 'offstage-windows-amd64.exe'
   $base = if ($env:OFFSTAGE_RELEASE_BASE) { $env:OFFSTAGE_RELEASE_BASE } else { "https://github.com/$Repo/releases/download/$want" }
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
   New-Item -ItemType Directory $tmp | Out-Null
   try {
     Say "downloading offstage $want for windows/amd64"
-    Invoke-WebRequest "$base/$asset" -OutFile "$tmp\$asset"
     Invoke-WebRequest "$base/SHA256SUMS" -OutFile "$tmp\SHA256SUMS"
-    $line = Select-String -Path "$tmp\SHA256SUMS" -Pattern "\s\*?$([regex]::Escape($asset))$" | Select-Object -First 1
-    if (-not $line) { throw "no checksum for $asset in SHA256SUMS" }
-    if ((Get-FileHash "$tmp\$asset" -Algorithm SHA256).Hash -ne ($line.Line -split '\s+')[0]) { throw "checksum mismatch for ${asset}: not installing" }
+    foreach ($a in $assets) {
+      $asset = $a[0]
+      Invoke-WebRequest "$base/$asset" -OutFile "$tmp\$asset"
+      $line = Select-String -Path "$tmp\SHA256SUMS" -Pattern "\s\*?$([regex]::Escape($asset))$" | Select-Object -First 1
+      if (-not $line) { throw "no checksum for $asset in SHA256SUMS" }
+      if ((Get-FileHash "$tmp\$asset" -Algorithm SHA256).Hash -ne ($line.Line -split '\s+')[0]) { throw "checksum mismatch for ${asset}: not installing" }
+    }
     New-Item -ItemType Directory -Force $BinDir | Out-Null
-    # A running offstage.exe cannot be overwritten, but it can be renamed. The
-    # name is unique: an .old file from an earlier update can still be running.
-    if (Test-Path $Exe) { Move-Item $Exe "$Exe.old-$((Get-Date).Ticks)" }
-    Move-Item "$tmp\$asset" $Exe
+    foreach ($a in $assets) {
+      # A running exe cannot be overwritten, but it can be renamed. The name
+      # is unique: an .old file from an earlier update can still be running.
+      if (Test-Path $a[1]) { Move-Item $a[1] "$($a[1]).old-$((Get-Date).Ticks)" }
+      Move-Item "$tmp\$($a[0])" $a[1]
+    }
   } finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
-  Remove-Item "$Exe.old*" -ErrorAction SilentlyContinue
+  Remove-Item "$Exe.old*", "$Apps.old*" -ErrorAction SilentlyContinue
   Say "installed $Exe ($(& $Exe version | Select-Object -First 1))"
 }
 
@@ -181,7 +192,7 @@ function Remove-All {
     if (Have 'codex') { [void](Try-Run codex mcp remove bare) }
   }
   if (Test-Path $Exe) { try { & $Exe agent-rule remove } catch {}; [void](Try-Run $Exe gc --all) }
-  Remove-Item -Recurse -Force $Dir, (Join-Path $env:APPDATA 'offstage'), $Exe, $BareMcp, $BareDrive -ErrorAction SilentlyContinue
+  Remove-Item -Recurse -Force $Dir, (Join-Path $env:APPDATA 'offstage'), $Exe, $Apps, $BareMcp, $BareDrive -ErrorAction SilentlyContinue
 }
 
 try {

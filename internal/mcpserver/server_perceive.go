@@ -22,7 +22,7 @@ type snapIn struct {
 	Mode     string `json:"mode,omitempty" jsonschema:"interactive (default: controls, landmarks, headings) or full"`
 	Root     string `json:"root,omitempty" jsonschema:"ref of a subtree to read instead of the whole screen"`
 	MaxNodes int    `json:"max_nodes,omitempty" jsonschema:"cap on the elements returned, default 300"`
-	Source   string `json:"source,omitempty" jsonschema:"auto (default), cdp, atspi or ocr"`
+	Source   string `json:"source,omitempty" jsonschema:"auto (default), cdp, atspi, ocr, or uia on a windows-apps screen"`
 	Window   string `json:"window,omitempty" jsonschema:"screen desktop only: a window address from desktop_windows; default every window on a visible workspace"`
 }
 
@@ -240,6 +240,7 @@ func (s *Server) actContext(parent context.Context, in actIn) (*mcp.CallToolResu
 	var pts []image.Point
 	if n, ok := t.Lookup(in.Ref); ok && in.Op != "key" {
 		pts = append(pts, image.Pt(n.X, n.Y))
+		cl = onWindow(cl, n.Key)
 	}
 	v := s.startVerify(in.Verify, cl, pts...)
 	d, err := perceive.Act(ctx, cl, src, t, op)

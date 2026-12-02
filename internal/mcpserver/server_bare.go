@@ -205,7 +205,7 @@ func (s *Server) bareClient(ctx context.Context, args map[string]any, hasWindow 
 		if rec.Headed {
 			return nil, "", fmt.Errorf("use chrome_navigate, snapshot and act on a headed Chrome screen")
 		}
-		if rec.Kind == screen.KindHeadless {
+		if rec.Kind == screen.KindHeadless || rec.Kind == screen.KindApps {
 			return nil, "", fmt.Errorf("use browser_open without screen for a headless Bare session")
 		}
 		key = tableKey(rec)

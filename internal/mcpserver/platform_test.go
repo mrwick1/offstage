@@ -20,7 +20,7 @@ func toolNames(t *testing.T) []string {
 	return names
 }
 
-// Windows exposes the Chrome page tools and excludes desktop tools.
+// Windows exposes the Chrome page and native app tools and excludes desktop tools.
 func TestToolsOffLinux(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	previous := goos
@@ -28,12 +28,12 @@ func TestToolsOffLinux(t *testing.T) {
 	t.Cleanup(func() { goos = previous })
 	got := toolNames(t)
 	for _, name := range []string{"report_issue", "screen_create", "screen_destroy", "screen_list", "chrome_navigate",
-		"mirror", "screenshot", "snapshot", "act", "find", "click", "type"} {
+		"mirror", "screenshot", "snapshot", "act", "find", "click", "type", "app_launch", "app_close", "windows", "wait"} {
 		if !slices.Contains(got, name) {
 			t.Errorf("tool %s missing", name)
 		}
 	}
-	for _, name := range []string{"app_launch", "setup", "batch", "clipboard_get", "desktop_key", "notify_list", "windows"} {
+	for _, name := range []string{"setup", "batch", "clipboard_get", "desktop_key", "notify_list"} {
 		if slices.Contains(got, name) {
 			t.Errorf("tool %s registered off Linux", name)
 		}
@@ -45,7 +45,7 @@ func TestInstructionsOffLinux(t *testing.T) {
 	goos = "windows"
 	t.Cleanup(func() { goos = previous })
 	cs := connect(t)
-	if got := cs.InitializeResult().Instructions; !strings.Contains(got, "Bare") || strings.Contains(got, "app_launch") {
+	if got := cs.InitializeResult().Instructions; !strings.Contains(got, "Bare") || !strings.Contains(got, "windows-apps") {
 		t.Errorf("instructions: %q", got)
 	}
 }

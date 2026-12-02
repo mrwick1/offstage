@@ -13,6 +13,7 @@ import (
 	"github.com/hexadecimil/offstage/internal/registry"
 	"github.com/hexadecimil/offstage/internal/session"
 	"github.com/hexadecimil/offstage/internal/sysd"
+	"github.com/hexadecimil/offstage/internal/winapps"
 )
 
 // Destroy closes a screen: its applications, its mirror, then cage, in that
@@ -29,6 +30,14 @@ func Destroy(c *Ctx, rec *registry.Screen) error {
 	}
 	defer release()
 
+	if rec.Kind == KindApps {
+		// The apps share the human's desktop: close them, end the
+		// processes they left, and keep the record when one survives.
+		if err := winapps.End(rec); err != nil {
+			return err
+		}
+		return registry.Delete(rec.Name)
+	}
 	if rec.Kind == KindHeadless {
 		StopMirror(rec.Name)
 		if err := destroyHeadless(rec); err != nil {
@@ -68,7 +77,11 @@ func Destroy(c *Ctx, rec *registry.Screen) error {
 }
 
 // Alive reports whether a screen's cage, or the Chrome of a headless screen, still runs.
+// A windows-apps screen has no process of its own and is always alive.
 func Alive(rec *registry.Screen) bool {
+	if rec.Kind == KindApps {
+		return true
+	}
 	if rec.Kind == KindHeadless {
 		return headlessAlive(rec)
 	}
