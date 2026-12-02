@@ -257,10 +257,17 @@ func (d Diff) String() string {
 		return "no change"
 	}
 	var lines []string
+	var refs []string
 	for _, n := range d.Removed {
-		lines = append(lines, "- "+line(n))
+		if n.Ref == "" {
+			lines = append(lines, "- "+line(n))
+			continue
+		}
+		refs = append(refs, n.Ref)
 	}
-	if d.MoreRemoved > 0 {
+	if len(refs) > 0 {
+		lines = append(lines, fmt.Sprintf("- removed: %s (%d)", strings.Join(refs, " "), len(refs)+d.MoreRemoved))
+	} else if d.MoreRemoved > 0 {
 		lines = append(lines, fmt.Sprintf("- +%d more removed", d.MoreRemoved))
 	}
 	for _, n := range d.Added {

@@ -865,7 +865,7 @@ func TestActDiffRemovedKeepsRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := d.String(); !strings.HasPrefix(got, `- [e1] button "Continue"`) {
+	if got := d.String(); got != "- removed: e1 (1)" {
 		t.Errorf("diff %q", got)
 	}
 }

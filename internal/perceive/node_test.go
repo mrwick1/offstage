@@ -195,3 +195,17 @@ func TestRenderATSPINested(t *testing.T) {
 		t.Errorf("cdp: %q", l)
 	}
 }
+
+func TestDiffRemovedAsRefs(t *testing.T) {
+	d := Diff{
+		Removed:     []Node{{Ref: "e8", Role: "tab", Name: "A"}, {Ref: "e9", Role: "tab", Name: "B"}, {Ref: "e10", Role: "tab", Name: "C"}},
+		MoreRemoved: 2,
+	}
+	if got, want := d.String(), "- removed: e8 e9 e10 (5)"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	d = Diff{Removed: []Node{{Role: "tab", Name: "A"}}}
+	if got := d.String(); got != `- [] tab "A"` && !strings.HasPrefix(got, "- ") {
+		t.Fatalf("no-ref node: %q", got)
+	}
+}
