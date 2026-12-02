@@ -84,3 +84,86 @@ Cause: Chrome's password manager tests for a blank Windows password with `LogonU
 Fix: `internal/headless` writes `Local State` with `os_password_blank = false` and `os_password_last_changed` at the largest int64 into each new profile before Chrome starts. Check: the `internal/headless` and `mcpserver` headless tests in the VM gave 0 new 4625 events.
 
 Not tested: Chrome on a domain-joined machine (Chrome skips the test there) and Chrome versions after 157.
+
+## Spike B2: hidden desktop, open items (2026-12-02)
+
+Setup: the same VM (Windows 11 Pro, `-vga std`, no GPU). The spike `tests/windows/spike-hiddendesk2` runs in the interactive session through the scheduled task `spikeb2`. It creates two desktops, `hc-b2-a` and `hc-b2-b`. Test apps: a WinForms form and a WPF window from `apps.ps1`, Chrome 159 with the occlusion flags and `--force-renderer-accessibility`, Notepad, Paint, Calculator, Settings and Character Map. Posted clicks use `ChildWindowFromPointEx` and `WM_LBUTTONDOWN`/`WM_LBUTTONUP` with client coordinates. UIA actions use the managed UIA client in `uia.ps1`, started on the hidden desktop. Calculator and Settings ran in the first run only. Run the spike with `-uwp` to start them again.
+
+### Results
+
+| Check | WinForms | WPF | Chrome | Packaged XAML (Notepad, Paint) | UWP (Calculator, Settings) |
+| --- | --- | --- | --- | --- | --- |
+| Window on the hidden desktop | Yes | Yes | Yes | Yes | No: the window opens on the human's desktop |
+| `PrintWindow` capture | Full | Frame only, content white | Full | Paint: frame only, content blank | n/a |
+| Posted click | No effect | No effect | Pass | Not tested | n/a |
+| UIA invoke | Fail: "Unsupported Pattern" | Pass | Pass | Not tested | n/a |
+| UIA set value | Fail: element not found | Pass | Pass | Not tested | n/a |
+
+- Keys: posted `WM_CHAR` text arrives. A posted ctrl+a does not: Notepad received "a" as text. Posted messages do not set the keyboard state, so modifier shortcuts fail.
+- Windows.Graphics.Capture through ffmpeg `gfxcapture`: not testable in this VM. ffmpeg fails with "Failed to create D3D11VA device" on the hidden desktop and on the human's desktop. To verify on a machine with a GPU.
+- `PrintWindow` time: 180 to 330 ms for most windows, 2151 ms for Paint.
+- Two desktops: each desktop lists only its own windows. Pass.
+- Human untouched: the cursor did not move. No window appeared on the human's desktop, except the UWP apps above and the spike's own console. Pass for non-UWP apps.
+- Cleanup: ending the owner process of each window ends all apps on the hidden desktops. Calculator and Settings stayed alive, because they ran on the human's desktop.
+- The WinForms UIA failures are hypothesis: a limit of the managed UIA client with the MSAA proxy. To verify with the native UIA COM client, `LegacyIAccessible.DoDefaultAction` and `BM_CLICK`.
+
+### Ruling
+
+The hidden desktop cannot drive every app. UWP apps leave it. DirectX-rendered content (WPF, WinUI) captures blank with `PrintWindow`. Posted mouse input works only for Chrome, and posted keys carry no modifiers. UIA is the reliable input path for WPF and Chrome. A hidden-desktop screen fits Win32, WinForms and Chromium/Electron apps, with UIA for input. "Any app" needs a full separate session, for example Windows Sandbox or a VM.
+
+## Spike M: apps on the human's desktop (2026-12-02)
+
+Question: can an agent drive apps on the human's own desktop without taking the human's focus or cursor?
+
+Setup: the same VM. The spike `tests/windows/spike-maindesk` runs in the interactive session through the scheduled task `spikem`. A stand-in for the human's window (`apps.ps1 human`) clicks itself when shown and sends a zero mouse move every second. It does this from its own process, so the spike that starts the agent's apps holds no foreground rights. The spike starts WinForms, WPF, Notepad, Paint, Calculator, Settings and Character Map with `STARTF_USESHOWWINDOW` and `SW_SHOWNOACTIVATE`. It moves each window to the bottom of the z-order, then to x = -4000. It captures each window with `PrintWindow` and with Windows.Graphics.Capture (`wgc/`, a .NET 9 helper). It acts through the managed UIA client and window messages. A monitor reads the foreground window and the cursor every 20 ms.
+
+An earlier run had a notification toast as the foreground window, and a second run sent the human's input from the spike process. Both gave false focus changes at launch. The results below are from the third run.
+
+### Results
+
+| Check | Result |
+| --- | --- |
+| Launch of all 7 apps, Calculator and Settings included | Pass: no foreground change, no cursor change |
+| WGC capture, bottom of z-order and off-screen | Pass for all 7 apps, XAML, WPF and UWP content included. 80 to 600 ms per window. `D3D_DRIVER_TYPE_HARDWARE` works on the VM's basic display adapter. Borderless capture was allowed without a prompt. |
+| `PrintWindow` on the human's desktop | Full content for all 7 apps after they finish loading. 40 to 400 ms. |
+| UIA act, off-screen | Calculator 7 + 8 = 15 by `Invoke` (AutomationId `num7Button` and others). WPF `Invoke` and `SetValue`. Notepad `SetValue`. Settings `SelectionItem.Select`. All pass. |
+| UIA and focus | Fail: each UIA action above made its app the foreground window. The human window got the focus back only when the agent's windows closed. |
+| Window messages and focus | Pass: `BM_CLICK` on the WinForms button and posted `WM_CHAR` into Notepad worked with no foreground change. |
+| WinForms through the managed UIA client | Fail: the button shows as `Pane` with no patterns. Hypothesis: the managed client has no proxy for `WindowsForms10.*` classes. To verify with the native UIA COM client. |
+| Packaged apps right after launch | Calculator and Settings show the splash screen for about 20 s while not active. Then they load. |
+
+### Ruling
+
+On the human's desktop, launch and capture work for every app tested, without a touch on the focus or cursor. Input is the open problem. UIA actions take the foreground, so keys that the human types at that moment can go to the agent's app. Window messages do not take the foreground, but they work only for some apps (see spike B2). Next probe: `WS_EX_NOACTIVATE` on the agent's windows before a UIA action, and the native UIA COM client.
+
+## Spike M2: one action at a time, with focus fixes (2026-12-02)
+
+Changes from spike M, after a review: a `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` hook replaces the 20 ms poll for the foreground, and it writes each event to `focus.jsonl` at once. The human stand-in stays on top. It types a key every 150 ms, clicks itself every second and counts the keys that reach it. The helper `act/` runs one action per step through the native UIA client (FlaUI UIA3) or window messages. Each step waits 1.5 s first, so the human stand-in takes the focus back. A step counts as a steal when a foreground event for an agent window falls between the step's start and 400 ms after its call. Plans: `plan.json` (10 trials per row, 5 for Settings) and `plan-idle.json` (3 trials, after 215 s without human input). Run: `spike-m.exe -plan plan.json`.
+
+Two earlier runs of this probe do not count. In the first, the report was lost when the run was stopped. In the second, the human stand-in never got the focus back.
+
+### Results (last run)
+
+| Action | No fix | `WS_EX_NOACTIVATE` on the top-level window | `EnableWindow(FALSE)` |
+| --- | --- | --- | --- |
+| Calculator UIA `Invoke` | 10/10 steals | 0/10 steals, action works | 10/10 steals, action works |
+| WPF UIA `Invoke` | 10/10 steals | 0/10 steals, action works | 10/10 steals, action works |
+| WPF UIA `SetValue` | 10/10 steals | not tested | not tested |
+| Notepad UIA `SetValue` | 10/10 steals | 0/10 steals, action works | not tested |
+| Settings UIA `SelectionItem.Select` | 5/5 steals | not tested: the lookup found an element without the pattern | not tested |
+| WinForms UIA `Invoke` (native client) | 10/10 steals | not tested | not tested |
+| WinForms UIA `LegacyIAccessible.DoDefaultAction` | 0/10 steals, action works | | |
+| WinForms `BM_CLICK` | 0/10 steals, action works | | |
+| Notepad posted `WM_CHAR` | 0/10 steals, action works | | |
+| UIA lookup only (Calculator, WPF) | 0/20 steals | | |
+
+- A steal comes 1 to 10 ms after the UIA call.
+- Launch: each of the 6 apps with a window took the foreground when it started, even with `SW_SHOWNOACTIVATE`, while the human stand-in was active and on top. Every app ignored `STARTF_USEPOSITION` with x = -4000 and first appeared on the screen. Spike M run 3 saw no launch steal with an idle human. The cause of the difference is not known.
+- Keys: the human stand-in sent 2283 keys and received 2065. The other 218 went to the agent's apps during launches and unfixed UIA actions.
+- Idle (215 s without human input): Calculator `Invoke` without a fix took the foreground. WPF `Invoke` with `WS_EX_NOACTIVATE`, `BM_CLICK` and `WM_CHAR` did not. 3 trials each.
+- The cursor did not move in any run.
+- Not tested: 100 trials per row, hardware input, a GPU, more than one monitor, DPI scaling, owned dialogs that an action opens.
+
+### Ruling
+
+`WS_EX_NOACTIVATE` on the agent's top-level window stops the UIA focus steal in this VM, and the actions still work. Window messages and `LegacyIAccessible.DoDefaultAction` do not steal. `EnableWindow(FALSE)` does not help. Launch is the open problem: apps take the foreground and show on the screen when they start.
