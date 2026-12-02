@@ -5,6 +5,7 @@ package perceive
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -25,7 +26,10 @@ type Node struct {
 	Role      string // ARIA-style role name
 	Name      string
 	Value     string
+	Range     string // "min..max" of a slider or spin button, "" when unknown
 	Desc      string
+	Group     string // name of the enclosing container, set by Find for AT-SPI nodes
+	Depth     int    // kept ancestors, set by Filter: the indent of an AT-SPI line
 	Level     int
 	States    []string // subset of: focused checked expanded selected disabled required invalid readonly
 	X, Y      int      // centre, screen pixels
@@ -73,6 +77,7 @@ func Filter(nodes []Node, m Mode, rootKey string) []Node {
 		return false
 	}
 	var out []Node
+	depth := map[string]int{} // by key, for the kept nodes
 	for _, n := range nodes {
 		if rootKey != "" && !under(n.Key) {
 			continue
@@ -80,10 +85,20 @@ func Filter(nodes []Node, m Mode, rootKey string) []Node {
 		if m == ModeInteractive && !Interactive(n.Role) {
 			continue
 		}
+		n.Depth = 0
+		for k, i := n.Parent, 0; isATSPI(n) && k != "" && i <= len(nodes); k, i = parent[k], i+1 {
+			if d, ok := depth[k]; ok {
+				n.Depth = d + 1
+				break
+			}
+		}
+		depth[n.Key] = n.Depth
 		out = append(out, n)
 	}
 	return out
 }
+
+func isATSPI(n Node) bool { return strings.HasPrefix(n.Key, "atspi:") }
 
 // Render writes the header line, then one line per node.
 func Render(h Header, nodes []Node) string {
@@ -91,6 +106,9 @@ func Render(h Header, nodes []Node) string {
 	fmt.Fprintf(&b, "source=%s nodes=%d truncated=%t", h.Source, h.Nodes, h.Truncated)
 	for _, n := range nodes {
 		b.WriteByte('\n')
+		if isATSPI(n) { // nested under its parent
+			b.WriteString(strings.Repeat("  ", n.Depth))
+		}
 		b.WriteString(line(n))
 	}
 	return b.String()
@@ -99,8 +117,23 @@ func Render(h Header, nodes []Node) string {
 func line(n Node) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[%s] %s %s", n.Ref, n.Role, quote(n.Name))
-	if n.Value != "" {
+	switch {
+	case n.Value == "":
+	case isATSPI(n):
+		b.WriteString(" = ")
+		if _, err := strconv.ParseFloat(n.Value, 64); err == nil {
+			b.WriteString(n.Value)
+		} else {
+			b.WriteString(quote(n.Value))
+		}
+		if n.Range != "" {
+			b.WriteString(" [" + n.Range + "]")
+		}
+	default:
 		b.WriteString(" value=" + quote(n.Value))
+	}
+	if n.Desc != "" && isATSPI(n) {
+		b.WriteString(" (desc: " + quote(n.Desc) + ")")
 	}
 	if n.ActionOnly {
 		b.WriteString(" (action)")
@@ -112,6 +145,9 @@ func line(n Node) string {
 	}
 	if n.Level > 0 {
 		fmt.Fprintf(&b, " level=%d", n.Level)
+	}
+	if n.Group != "" {
+		b.WriteString(" in " + quote(n.Group))
 	}
 	if n.Offscreen {
 		b.WriteString(" offscreen")

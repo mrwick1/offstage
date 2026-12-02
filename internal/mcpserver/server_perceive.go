@@ -44,6 +44,7 @@ type findIn struct {
 	Screen    string `json:"screen,omitempty"`
 	Text      string `json:"text" jsonschema:"regular expression on the element name or value"`
 	Role      string `json:"role,omitempty"`
+	Root      string `json:"root,omitempty" jsonschema:"ref of a subtree to search instead of the whole screen; each match names its enclosing group"`
 	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"wait up to this long for a match, default 0"`
 	Window    string `json:"window,omitempty" jsonschema:"screen desktop only: a window address from desktop_windows; default every window on a visible workspace"`
 }
@@ -335,11 +336,11 @@ func (s *Server) find(in findIn) (*mcp.CallToolResult, error) {
 			return nil, err
 		}
 		defer src.Close()
-		nodes, err = perceive.Find(ctx, src, t, re, in.Role, timeout)
+		nodes, err = perceive.Find(ctx, src, t, re, in.Role, in.Root, timeout)
 	} else {
 		// No recorded source: the app may not be on the a11y bus yet, so choose on every poll.
 		auto := func(ctx context.Context) (perceive.Source, error) { return choose(ctx, "auto") }
-		nodes, err = perceive.FindAuto(ctx, auto, t, re, in.Role, timeout)
+		nodes, err = perceive.FindAuto(ctx, auto, t, re, in.Role, in.Root, timeout)
 	}
 	if err != nil {
 		return nil, err

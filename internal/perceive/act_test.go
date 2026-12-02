@@ -311,7 +311,7 @@ func TestFindAutoReChooses(t *testing.T) {
 		return src, nil
 	}
 	tb := NewTable()
-	got, err := FindAuto(context.Background(), choose, tb, regexp.MustCompile("Back"), "", 2*time.Second)
+	got, err := FindAuto(context.Background(), choose, tb, regexp.MustCompile("Back"), "", "", 2*time.Second)
 	if err != nil || len(got) != 1 || got[0].Key != "a1" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -585,7 +585,7 @@ func TestFindWaits(t *testing.T) {
 		{button("k1", "Cancel", 1, 1)},
 		{button("k1", "Cancel", 1, 1), button("k2", "Submit order", 2, 2)},
 	}}
-	got, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("(?i)submit"), "", 2*time.Second)
+	got, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("(?i)submit"), "", "", 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestFindKeepsRefsAndFiltersRole(t *testing.T) {
 	src := &fakeSource{name: "cdp", reads: [][]Node{nodes}}
 	tb := NewTable()
 	tb.Assign(append([]Node(nil), nodes...))
-	got, err := Find(context.Background(), src, tb, regexp.MustCompile("Save"), "link", 0)
+	got, err := Find(context.Background(), src, tb, regexp.MustCompile("Save"), "link", "", 0)
 	if err != nil || len(got) != 1 || got[0].Ref != "e2" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -617,7 +617,7 @@ func TestFindStaticText(t *testing.T) {
 	}
 	src := &fakeSource{name: "cdp", reads: [][]Node{nodes}}
 	tb := NewTable()
-	got, err := Find(context.Background(), src, tb, regexp.MustCompile("Welcome"), "", 0)
+	got, err := Find(context.Background(), src, tb, regexp.MustCompile("Welcome"), "", "", 0)
 	if err != nil || len(got) != 1 || got[0].Key != "k4" || got[0].Ref == "" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -625,7 +625,7 @@ func TestFindStaticText(t *testing.T) {
 		t.Fatal("the text match has no current ref")
 	}
 	// An interactive match wins: the button's own label text is not returned.
-	got, err = Find(context.Background(), src, tb, regexp.MustCompile("Submit"), "", 0)
+	got, err = Find(context.Background(), src, tb, regexp.MustCompile("Submit"), "", "", 0)
 	if err != nil || len(got) != 1 || got[0].Key != "k1" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -634,13 +634,13 @@ func TestFindStaticText(t *testing.T) {
 func TestFindTimeout(t *testing.T) {
 	fastTiming(t)
 	src := &fakeSource{name: "cdp", reads: [][]Node{{button("k1", "A", 1, 1)}}}
-	got, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("Z"), "", 30*time.Millisecond)
+	got, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("Z"), "", "", 30*time.Millisecond)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Find(ctx, src, NewTable(), regexp.MustCompile("Z"), "", time.Second); !errors.Is(err, context.Canceled) {
+	if _, err := Find(ctx, src, NewTable(), regexp.MustCompile("Z"), "", "", time.Second); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want context.Canceled", err)
 	}
 }
@@ -711,7 +711,7 @@ func TestOCRKeepsTextNodes(t *testing.T) {
 	if err != nil || len(got) != 1 || !strings.Contains(out, `[o1] text "File saved"`) {
 		t.Fatalf("snapshot %q, %v", out, err)
 	}
-	found, err := Find(context.Background(), src, tb, regexp.MustCompile("saved"), "", 0)
+	found, err := Find(context.Background(), src, tb, regexp.MustCompile("saved"), "", "", 0)
 	if err != nil || len(found) != 1 || found[0].Ref != "o1" {
 		t.Fatalf("find %+v, %v", found, err)
 	}
@@ -886,13 +886,13 @@ func TestFindAutoWaitsForSource(t *testing.T) {
 		}
 		return &fakeSource{name: "atspi", reads: [][]Node{{button("a1", "Back", 22, 48)}}}, nil
 	}
-	got, err := FindAuto(context.Background(), choose, NewTable(), regexp.MustCompile("Back"), "", 2*time.Second)
+	got, err := FindAuto(context.Background(), choose, NewTable(), regexp.MustCompile("Back"), "", "", 2*time.Second)
 	if err != nil || len(got) != 1 || got[0].Key != "a1" || calls != 3 {
 		t.Fatalf("got %+v, %v after %d chooses", got, err, calls)
 	}
 
 	other := errors.New("boom")
-	_, err = FindAuto(context.Background(), func(context.Context) (Source, error) { return nil, other }, NewTable(), regexp.MustCompile("Back"), "", 2*time.Second)
+	_, err = FindAuto(context.Background(), func(context.Context) (Source, error) { return nil, other }, NewTable(), regexp.MustCompile("Back"), "", "", 2*time.Second)
 	if !errors.Is(err, other) {
 		t.Fatalf("err = %v, want boom at once", err)
 	}
@@ -917,7 +917,7 @@ func TestFindAutoRetriesFailedRead(t *testing.T) {
 		}
 		return &fakeSource{name: "atspi", reads: [][]Node{{button("a1", "View", 22, 48)}}}, nil
 	}
-	got, err := FindAuto(context.Background(), choose, NewTable(), regexp.MustCompile("View"), "", 2*time.Second)
+	got, err := FindAuto(context.Background(), choose, NewTable(), regexp.MustCompile("View"), "", "", 2*time.Second)
 	if err != nil || len(got) != 1 || got[0].Key != "a1" || calls != 3 {
 		t.Fatalf("got %+v, %v after %d chooses", got, err, calls)
 	}
@@ -929,7 +929,7 @@ func TestFindAutoTimeoutKeepsSource(t *testing.T) {
 		return &fakeSource{name: "ocr", reads: [][]Node{{button("o1", "blank", 1, 1)}}}, nil
 	}
 	tb := NewTable()
-	got, err := FindAuto(context.Background(), choose, tb, regexp.MustCompile("Back"), "", 20*time.Millisecond)
+	got, err := FindAuto(context.Background(), choose, tb, regexp.MustCompile("Back"), "", "", 20*time.Millisecond)
 	if err != nil || len(got) != 0 || tb.SourceName() != "auto" {
 		t.Fatalf("got %+v, %v, source %q", got, err, tb.SourceName())
 	}
@@ -1053,23 +1053,60 @@ func TestFindWaitsOutSlowPage(t *testing.T) {
 	fastTiming(t)
 	slow := unreachable(fmt.Errorf("Runtime.evaluate: %w", context.DeadlineExceeded))
 	src := &slowSource{fakeSource{name: "cdp", reads: [][]Node{{button("k1", "Arrived", 1, 1)}}}, 2, slow}
-	got, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("Arrived"), "", 2*time.Second)
+	got, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("Arrived"), "", "", 2*time.Second)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	choose := func(context.Context) (Source, error) { return src, nil }
 	src.fails = 2
-	got, err = FindAuto(context.Background(), choose, NewTable(), regexp.MustCompile("Arrived"), "", 2*time.Second)
+	got, err = FindAuto(context.Background(), choose, NewTable(), regexp.MustCompile("Arrived"), "", "", 2*time.Second)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("auto: got %+v, %v", got, err)
 	}
 	// Without a wait, or when the port is gone, the error comes back at once.
 	src.fails = 1
-	if _, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("Arrived"), "", 0); !errors.Is(err, slow) || !strings.Contains(err.Error(), "did not answer") {
+	if _, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("Arrived"), "", "", 0); !errors.Is(err, slow) || !strings.Contains(err.Error(), "did not answer") {
 		t.Fatalf("got %v, want the slow-page error", err)
 	}
 	gone := &slowSource{fakeSource{name: "cdp", reads: [][]Node{{button("k1", "Arrived", 1, 1)}}}, 1, unreachable(errors.New("connection refused"))}
-	if _, err := Find(context.Background(), gone, NewTable(), regexp.MustCompile("Arrived"), "", 2*time.Second); err == nil {
+	if _, err := Find(context.Background(), gone, NewTable(), regexp.MustCompile("Arrived"), "", "", 2*time.Second); err == nil {
 		t.Fatal("a closed port must fail at once")
+	}
+}
+
+func TestFindRootAndGroup(t *testing.T) {
+	nodes := []Node{
+		{Key: "atspi:" + "w", Role: "frame", Name: "Sound"},
+		{Key: "atspi:" + "p1", Parent: "atspi:" + "w", Role: "panel", Name: "Output"},
+		{Key: "atspi:" + "b1", Parent: "atspi:" + "p1", Role: "button", Name: "Mute", X: 1, Y: 1},
+		{Key: "atspi:" + "p2", Parent: "atspi:" + "w", Role: "panel", Name: "Input"},
+		{Key: "atspi:" + "b2", Parent: "atspi:" + "p2", Role: "button", Name: "Mute", X: 2, Y: 2},
+	}
+	src := &fakeSource{name: "atspi", reads: [][]Node{nodes}}
+	tb := NewTable()
+	if _, _, err := Snapshot(context.Background(), src, tb, SnapOpts{Mode: ModeFull}); err != nil {
+		t.Fatal(err)
+	}
+	ref := ""
+	for _, n := range tb.Nodes() {
+		if n.Key == "atspi:p2" {
+			ref = n.Ref
+		}
+	}
+	got, err := Find(context.Background(), src, tb, regexp.MustCompile("Mute"), "", ref, 0)
+	if err != nil || len(got) != 1 || got[0].Key != "atspi:b2" || got[0].Group != "Input" {
+		t.Fatalf("scoped find: %+v %v", got, err)
+	}
+	if got, err = Find(context.Background(), src, tb, regexp.MustCompile("Mute"), "", ref, 0); err != nil || len(got) != 1 {
+		t.Fatalf("the root must survive a find: %+v %v", got, err)
+	}
+	if got, _ = Find(context.Background(), src, tb, regexp.MustCompile("Mute"), "", "", 0); len(got) != 2 || got[0].Group != "Output" {
+		t.Fatalf("unscoped find: %+v", got)
+	}
+	if !strings.Contains(RenderMatches(got[:1]), ` in "Output"`) {
+		t.Fatalf("group not rendered: %s", RenderMatches(got[:1]))
+	}
+	if _, err := Find(context.Background(), src, tb, regexp.MustCompile("Mute"), "", "e999", 0); err == nil {
+		t.Fatal("an unknown root must fail")
 	}
 }

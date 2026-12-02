@@ -162,3 +162,36 @@ func TestDiffCap(t *testing.T) {
 		t.Fatal("small diff changed")
 	}
 }
+
+func TestRenderATSPINested(t *testing.T) {
+	nodes := []Node{
+		{Key: "atspi:b:/w", Role: "dialog", Name: "Sound"},
+		{Key: "atspi:b:/p", Parent: "atspi:b:/w", Role: "panel", Name: "Output"},
+		{Key: "atspi:b:/s", Parent: "atspi:b:/p", Role: "slider", Name: "Volume", Value: "40", Range: "0..100", Desc: "Master volume"},
+		{Key: "atspi:b:/t", Parent: "atspi:b:/p", Role: "textbox", Name: "Email", Value: "a b"},
+	}
+	got := strings.Split(Render(Header{Source: "atspi"}, Filter(nodes, ModeFull, "")), "\n")
+	want := []string{
+		`[] dialog "Sound" (0,0)`,
+		`  [] panel "Output" (0,0)`,
+		`    [] slider "Volume" = 40 [0..100] (desc: "Master volume") (0,0)`,
+		`    [] textbox "Email" = "a b" (0,0)`,
+	}
+	if len(got) != 5 {
+		t.Fatalf("got %q", got)
+	}
+	for i, w := range want {
+		if got[i+1] != w {
+			t.Errorf("line %d: got %q, want %q", i, got[i+1], w)
+		}
+	}
+	// Interactive: the panel is dropped, so the controls nest under the dialog.
+	got = strings.Split(Render(Header{Source: "atspi"}, Filter(nodes, ModeInteractive, "")), "\n")
+	if got[2] != `  [] slider "Volume" = 40 [0..100] (desc: "Master volume") (0,0)` {
+		t.Errorf("interactive: %q", got)
+	}
+	// A CDP node keeps the flat format.
+	if l := Render(Header{Source: "cdp"}, []Node{{Key: "cdp:t:1", Role: "slider", Value: "4", Depth: 2}}); !strings.Contains(l, "\n[] slider \"\" value=\"4\" (0,0)") {
+		t.Errorf("cdp: %q", l)
+	}
+}

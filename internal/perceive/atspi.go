@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,9 @@ import (
 type accessible struct {
 	Bus, Path, Parent string
 	Role, Name        string
+	Value, Range      string // Value interface or Text, and "min..max"
+	Desc              string
+	Label             string // name of the LABELLED_BY object, read when Name is empty
 	States            []string
 	NoStates          bool   // GetState failed: States is unknown, not empty
 	Extents           [4]int // x, y, w, h in window coordinates; w == 0 when absent
@@ -225,7 +229,10 @@ func atspiNodes(objs []accessible, place func(top accessible) (int, int)) []Node
 		k := atspiKey(o.Bus, o.Path)
 		// Wayland gives AT-SPI no popup origin: the extents of an item in a
 		// popup menu are relative to the popup, so act presses it instead.
-		n := Node{Key: k, Parent: parent[k], Name: o.Name, ActionOnly: under(parent[k], "menu", "popup menu")}
+		n := Node{Key: k, Parent: parent[k], Name: o.Name, Value: o.Value, Range: o.Range, Desc: o.Desc, ActionOnly: under(parent[k], "menu", "popup menu")}
+		if n.Name == "" {
+			n.Name = o.Label
+		}
 		switch r, ok := atspiRoles[o.Role]; {
 		case ok:
 			n.Role = r
@@ -389,6 +396,15 @@ const (
 	scrollAnywhere = 6
 	maxObjects     = 5000
 	callTimeout    = 2 * time.Second
+	maxText        = 200 // characters read from a Text node
+	relLabelledBy  = 2   // AtspiRelationType
+)
+
+// valueRoles have a Value interface worth reading; textRoles have a Text
+// interface worth reading. A password text is never read.
+var (
+	valueRoles = []string{"slider", "spin button", "scroll bar", "progress bar", "level bar", "dial"}
+	textRoles  = []string{"entry", "text", "spin button"}
 )
 
 var stateBits = []struct {
@@ -492,9 +508,10 @@ func (d *dbusTree) read(ctx context.Context, r atspiRef, pid int) (accessible, [
 	if err := d.call(ctx, bus, path, acc+".GetRoleName", &o.Role); err != nil {
 		return o, nil, err
 	}
-	var name dbus.Variant
-	if d.call(ctx, bus, path, "org.freedesktop.DBus.Properties.Get", &name, acc, "Name") == nil {
-		o.Name, _ = name.Value().(string)
+	var props map[string]dbus.Variant
+	if d.call(ctx, bus, path, "org.freedesktop.DBus.Properties.GetAll", &props, acc) == nil {
+		o.Name, _ = props["Name"].Value().(string)
+		o.Desc, _ = props["Description"].Value().(string)
 	}
 	var st []uint32
 	if d.call(ctx, bus, path, acc+".GetState", &st) != nil {
@@ -510,9 +527,57 @@ func (d *dbusTree) read(ctx context.Context, r atspiRef, pid int) (accessible, [
 	if d.call(ctx, bus, path, "org.a11y.atspi.Component.GetExtents", &ext, uint32(coordWindow)) == nil {
 		o.Extents = [4]int{int(ext.X), int(ext.Y), int(ext.W), int(ext.H)}
 	}
+	d.readExtras(ctx, &o)
 	var kids []atspiRef
 	_ = d.call(ctx, bus, path, acc+".GetChildren", &kids) // a leaf may not answer
 	return o, kids, nil
+}
+
+// readExtras adds what only some roles have: the Value interface, the text
+// of an entry and the label of an unnamed control. Each read is one bounded
+// call, made only for the roles that can answer.
+func (d *dbusTree) readExtras(ctx context.Context, o *accessible) {
+	if slices.Contains(valueRoles, o.Role) {
+		var v map[string]dbus.Variant
+		if d.call(ctx, o.Bus, o.Path, "org.freedesktop.DBus.Properties.GetAll", &v, "org.a11y.atspi.Value") == nil {
+			cur, ok := v["CurrentValue"].Value().(float64)
+			if ok {
+				o.Value = strconv.FormatFloat(cur, 'f', -1, 64)
+			}
+			lo, _ := v["MinimumValue"].Value().(float64)
+			if hi, _ := v["MaximumValue"].Value().(float64); ok && hi > lo {
+				o.Range = strconv.FormatFloat(lo, 'f', -1, 64) + ".." + strconv.FormatFloat(hi, 'f', -1, 64)
+			}
+		}
+	}
+	if o.Value == "" && slices.Contains(textRoles, o.Role) {
+		var text string
+		if d.call(ctx, o.Bus, o.Path, "org.a11y.atspi.Text.GetText", &text, int32(0), int32(maxText)) == nil {
+			o.Value = text
+		}
+	}
+	if o.Name == "" && Interactive(atspiRoles[o.Role]) {
+		var rels []struct {
+			Type    uint32
+			Targets []atspiRef
+		}
+		if d.call(ctx, o.Bus, o.Path, "org.a11y.atspi.Accessible.GetRelationSet", &rels) != nil {
+			return
+		}
+		for _, r := range rels {
+			if r.Type != relLabelledBy {
+				continue
+			}
+			for _, t := range r.Targets {
+				var name dbus.Variant
+				if d.call(ctx, t.Bus, string(t.Path), "org.freedesktop.DBus.Properties.Get", &name, "org.a11y.atspi.Accessible", "Name") == nil {
+					if o.Label, _ = name.Value().(string); o.Label != "" {
+						return
+					}
+				}
+			}
+		}
+	}
 }
 
 func (d *dbusTree) Scroll(ctx context.Context, bus, path string) error {
