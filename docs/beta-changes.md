@@ -6,6 +6,38 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.0-beta.21 (2026-12-03)
+
+- New (Windows): a `windows-apps` screen drives native Windows apps through
+  UI Automation. Call `screen_create` with `{"kind":"windows-apps"}`, then
+  `app_launch`, `snapshot`, `find` and `act`. The app window can show and
+  take the focus for a moment at launch. Pointer and key tools are refused
+  on this screen.
+- Changed (Linux and Windows): the default tool list is now `core`. It hides
+  13 low-level tools, such as `type`, `key`, `scroll`, `drag` and
+  `browser_route`. Set `OFFSTAGE_TOOLS=all` to get every tool.
+- New (Linux and Windows): `offstage test` runs a saved step file, with
+  `--var` and `--secrets`. `browser_save_test` saves a Bare journey as a step
+  file. Native snapshots accept `expect` lines and a diff since a rev.
+- Fix (Linux, OFS-72): `screen_create` waits longer for a slow cage and
+  fails at once when cage exits. offstage also finds the runtime directory
+  when `XDG_RUNTIME_DIR` is unset.
+- Fix (Linux and Windows, OFS-75): an HTTP error page (404, 403, 410) no
+  longer counts toward an automatic report.
+- Fix (Linux, OFS-78): `find` keeps waiting until its timeout when a page is
+  slow to answer, instead of failing with `cdp_unreachable`.
+- Faster (Linux): native clicks use the AT-SPI action, the tree is read in
+  parallel and `act` settles sooner. Snapshots show values, descriptions,
+  labels and nesting. Bare calls of different sessions run at the same time.
+- Bare v0.1.32 rolls out with this build (Linux and Windows). `act` can find
+  its target from a query and fill a whole form in one call. A repeat
+  snapshot of an unchanged page replies "no change". `run_suite` runs a
+  failed test once more and marks a pass as flaky. Tool replies are shorter.
+- Retest: on Windows, a `windows-apps` screen with Notepad; on Linux,
+  `screen_create` on a loaded machine and `find` across a slow navigation;
+  in Bare, three `browser_open` calls on a 404 page, then check that no
+  `[auto]` report is filed.
+
 ## v0.11.0-beta.20 (2026-12-02)
 
 - New (Windows): an opt-in headed Chrome screen on a private desktop. Call
