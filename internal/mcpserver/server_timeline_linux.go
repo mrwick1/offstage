@@ -204,7 +204,7 @@ type timelineIn struct {
 }
 
 func (s *Server) registerTimeline(srv *mcp.Server) {
-	addContext(srv, "task_timeline", "Read a local task failure timeline with bounded pagination, evidence gaps and source availability. Collects native-app diagnostics and process log excerpts; Bare diagnostic excerpts come from explicit browser_console/browser_network calls; tool outcomes and failure page excerpts are retained when calls return. Sequence is collection order, not proof of causality. Does not upload anything.", func(ctx context.Context, in timelineIn) (*mcp.CallToolResult, []audit.Option, error) {
+	addContext(srv, "task_timeline", "Read a task's local failure timeline, paged, with evidence gaps. It holds native-app diagnostics, process log excerpts, tool outcomes and failure page excerpts; Bare excerpts come only from explicit browser_console/browser_network calls. Order is collection order, not causality. Uploads nothing.", func(ctx context.Context, in timelineIn) (*mcp.CallToolResult, []audit.Option, error) {
 		r, e := s.taskTimeline(ctx, in)
 		return r, nil, e
 	}, s)

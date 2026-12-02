@@ -21,20 +21,20 @@ type predicate struct {
 	ResourceID string `json:"resource_id,omitempty"`
 	ExitCode   *int   `json:"exit_code,omitempty"`
 	Kind       string `json:"kind" jsonschema:"element, request, process or audio"`
-	Text       string `json:"text,omitempty" jsonschema:"element name/value or request URL regular expression"`
+	Text       string `json:"text,omitempty" jsonschema:"element name/value or request URL regex"`
 	Role       string `json:"role,omitempty"`
 	Absent     bool   `json:"absent,omitempty" jsonschema:"element absence; requires a successful non-OCR read"`
-	Status     int    `json:"status,omitempty" jsonschema:"request HTTP status; omit to match any completed request"`
-	Failed     bool   `json:"failed,omitempty" jsonschema:"request transport error or HTTP status at least 400"`
-	Playing    *bool  `json:"playing,omitempty" jsonschema:"audio: true waits for a stream that plays into the screen's audio output, false for silence"`
+	Status     int    `json:"status,omitempty" jsonschema:"HTTP status; omit for any completed request"`
+	Failed     bool   `json:"failed,omitempty" jsonschema:"transport error or HTTP status >= 400"`
+	Playing    *bool  `json:"playing,omitempty" jsonschema:"audio: true waits for playing, false for silence"`
 }
 type expectIn struct {
 	Screen    string           `json:"screen"`
-	Success   []predicate      `json:"success" jsonschema:"any matching condition succeeds unless a failure also matches"`
-	Failure   []predicate      `json:"failure,omitempty" jsonschema:"any matching condition fails; failure takes precedence"`
-	After     *devtools.Cursor `json:"after,omitempty" jsonschema:"cursor from condition_cursor; collector changes or expired events return unsupported"`
-	Action    *actIn           `json:"action,omitempty" jsonschema:"optional act input; observation is armed before dispatch; screen must match"`
-	TimeoutMs int              `json:"timeout_ms,omitempty" jsonschema:"one overall deadline, default 10000, maximum 600000"`
+	Success   []predicate      `json:"success" jsonschema:"any match succeeds unless a failure matches"`
+	Failure   []predicate      `json:"failure,omitempty" jsonschema:"any match fails; wins over success"`
+	After     *devtools.Cursor `json:"after,omitempty" jsonschema:"cursor from condition_cursor; expired events return unsupported"`
+	Action    *actIn           `json:"action,omitempty" jsonschema:"act input, observed before dispatch; screen must match"`
+	TimeoutMs int              `json:"timeout_ms,omitempty" jsonschema:"ms, default 10000, max 600000"`
 }
 type expectResult struct {
 	condition.Result
@@ -44,11 +44,11 @@ type expectResult struct {
 }
 
 func (s *Server) registerScreenConditions(srv *mcp.Server) {
-	addContext(srv, "condition_wait", "Wait for element presence/absence, completed requests or audio playing/silent on one agent screen. Failure predicates take precedence. Optional action is observed before dispatch. Returns evidence and explicit timeout, cancellation or unsupported state. Never treats a source error as element absence.", func(ctx context.Context, in expectIn) (*mcp.CallToolResult, []audit.Option, error) {
+	addContext(srv, "condition_wait", "Wait for element presence/absence, completed requests, a process exit or audio on one agent screen. Failure takes precedence. Returns evidence, or an explicit timeout, cancellation or unsupported state. A source error never counts as absence.", func(ctx context.Context, in expectIn) (*mcp.CallToolResult, []audit.Option, error) {
 		r, e := s.conditionWait(ctx, in)
 		return r, nil, e
 	}, s)
-	addContext(srv, "condition_cursor", "Arm request observation and return a cursor before an action. Use it in condition_wait after that action. A reconnect or buffer gap invalidates the cursor.", func(ctx context.Context, in screenIn) (*mcp.CallToolResult, []audit.Option, error) {
+	addContext(srv, "condition_cursor", "Arm request observation and return a cursor before an action; pass it as after to condition_wait. A reconnect or buffer gap invalidates it.", func(ctx context.Context, in screenIn) (*mcp.CallToolResult, []audit.Option, error) {
 		if desktop.IsDesktop(in.Screen) {
 			return nil, nil, fmt.Errorf("condition cursors require an agent screen")
 		}

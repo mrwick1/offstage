@@ -20,9 +20,9 @@ import (
 )
 
 type notifyListIn struct {
-	Since string `json:"since,omitempty" jsonschema:"only notifications from this time on: RFC3339, or a duration back from now such as 2h"`
+	Since string `json:"since,omitempty" jsonschema:"RFC3339 time, or a duration back such as 2h"`
 	App   string `json:"app,omitempty" jsonschema:"only this app name (exact)"`
-	Match string `json:"match,omitempty" jsonschema:"regular expression on the summary and body"`
+	Match string `json:"match,omitempty" jsonschema:"regex on summary and body"`
 }
 
 type notifyActIn struct {
@@ -32,14 +32,14 @@ type notifyActIn struct {
 
 type notifyWaitIn struct {
 	App       string `json:"app,omitempty" jsonschema:"only this app name (exact)"`
-	Match     string `json:"match,omitempty" jsonschema:"regular expression on the summary and body"`
-	TimeoutMs int    `json:"timeout_ms" jsonschema:"give up after this long, at most 600000"`
+	Match     string `json:"match,omitempty" jsonschema:"regex on summary and body"`
+	TimeoutMs int    `json:"timeout_ms" jsonschema:"ms, max 600000"`
 }
 
 // registerNotify adds the tools that read and act on the human's notifications.
 func (s *Server) registerNotify(srv *mcp.Server) {
 	tool(s, srv, "notify_list", "List the human's desktop notifications of the last 48 hours, newest first, with ID, app, summary, body, actions (key, label pairs), time and closed flag.", s.notifyList)
-	tool(s, srv, "notify_act", "Close a notification, or with action invoke one of its actions. An action works only on the latest open notification; otherwise the tool refuses with no_action.", s.notifyAct)
+	tool(s, srv, "notify_act", "Close a notification, or with action invoke one of its actions (only on the latest open notification, else no_action).", s.notifyAct)
 	unlocked(srv, "notify_wait", "Wait for a new notification that matches app and match, and return it.", s.notifyWait)
 }
 
