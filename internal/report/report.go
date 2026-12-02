@@ -119,6 +119,9 @@ func Build(r Request) (*Bundle, error) {
 	if bl := sessionBlocks(BlocksPath(), id); len(bl) > 0 {
 		files["blocks.jsonl"] = bl
 	}
+	if j := sessionJournal(JournalPath(), id); len(j) > 0 {
+		files["bare/journal.jsonl"] = j
+	}
 	for name, data := range Logs(screen.LogDir(), r.Screen) {
 		files["logs/"+name] = data
 	}
@@ -218,7 +221,7 @@ func isText(name string) bool {
 // manifest lists only the files that are in the zip.
 func zipFiles(files map[string][]byte) ([]byte, []string, error) {
 	var dropped []string
-	for _, drop := range []string{"", "bare/screenshot.png", "screenshot.png", "bare/network.txt", "logs/", "session-trace.jsonl", "blocks.jsonl"} {
+	for _, drop := range []string{"", "bare/screenshot.png", "screenshot.png", "bare/network.txt", "bare/journal.jsonl", "logs/", "session-trace.jsonl", "blocks.jsonl"} {
 		if drop != "" {
 			dropped = append(dropped, "dropped "+drop)
 			for name := range files {
