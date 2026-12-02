@@ -33,6 +33,7 @@ func TestExpectLines(t *testing.T) {
 		{`role=button name="Cancel" disabled`, ""},
 		{`role=button name="Cancel" enabled`, `button "Cancel"`},
 		{`role=checkbox checked`, ""},
+		{`role=checkbox selected`, `checkbox "Remember"`},
 		{`role=checkbox focused`, ""},
 		{`role=button name="Save" unchecked`, ""},
 		{`role=checkbox unchecked`, `checkbox "Remember"`},

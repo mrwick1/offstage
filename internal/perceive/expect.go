@@ -132,7 +132,7 @@ func parseExpectLine(raw string) (ExpectLine, error) {
 			}
 			l.pred, l.n = "count", n
 			i++
-		case slices.Contains([]string{"visible", "hidden", "enabled", "disabled", "checked", "unchecked", "focused"}, t.key):
+		case slices.Contains([]string{"visible", "hidden", "enabled", "disabled", "checked", "unchecked", "focused", "selected", "expanded", "collapsed"}, t.key):
 			if l.pred != "" {
 				return l, fmt.Errorf("more than one check")
 			}
@@ -207,10 +207,12 @@ func (l ExpectLine) check(nodes []Node, t *Table) string {
 			return !n.Offscreen
 		case "enabled":
 			return !slices.Contains(n.States, "disabled")
-		case "disabled", "checked", "focused":
+		case "disabled", "checked", "focused", "selected", "expanded":
 			return slices.Contains(n.States, l.pred)
 		case "unchecked":
 			return !slices.Contains(n.States, "checked")
+		case "collapsed":
+			return !slices.Contains(n.States, "expanded")
 		case "text":
 			return eqOrSub(n.Name, l.arg, l.sub) || eqOrSub(n.Value, l.arg, l.sub)
 		}
