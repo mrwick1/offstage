@@ -30,7 +30,8 @@ type Screen struct {
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
 	State     string    `json:"state"` // starting, ready
-	// Kind is "headless" for a screen that is one Chrome driven
+	// Kind is "windows-apps" for native apps on the Windows desktop,
+	// "headless" for a screen that is one Chrome driven
 	// over DevTools, and empty for a cage screen. A headless screen has no
 	// cage: DebugPort, DebugPID and DebugPIDStart name its Chrome.
 	Kind   string `json:"kind,omitempty"`
@@ -75,6 +76,18 @@ type Screen struct {
 	// before devtools_emulate overrode the device metrics; nil without an
 	// override. The page cannot tell it while the override is on.
 	EmulatedOrigin *[2]int `json:"emulated_origin,omitempty"`
+	// Apps are the processes of a windows-apps screen, and Windows its
+	// top-level windows as HWND values. Both are empty for other kinds.
+	Apps    []App    `json:"apps,omitempty"`
+	Windows []uint64 `json:"windows,omitempty"`
+}
+
+// App is a process that a windows-apps screen launched or adopted. Start
+// is its creation time, so that a reused pid is never ended.
+type App struct {
+	PID   int    `json:"pid"`
+	Start uint64 `json:"start"`
+	Image string `json:"image"`
 }
 
 // Dir is the registry directory: $XDG_RUNTIME_DIR/offstage when set, else

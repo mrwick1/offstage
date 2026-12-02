@@ -122,6 +122,9 @@ var ops = map[string]bool{"click": true, "double_click": true, "type": true, "ke
 func ValidOp(op string) bool { return ops[op] }
 
 func act(ctx context.Context, in inputter, src Source, t *Table, op ActOp) (Diff, error) {
+	if a, ok := src.(actor); ok {
+		return actWith(ctx, src, t, op, func(n Node, _ bool) error { return a.Do(ctx, n.Key, op) })
+	}
 	return actWith(ctx, src, t, op, func(n Node, press bool) error {
 		var err error
 		switch {

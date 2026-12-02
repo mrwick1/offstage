@@ -37,6 +37,7 @@ import (
 	"github.com/hexadecimil/offstage/internal/setup"
 	"github.com/hexadecimil/offstage/internal/sysd"
 	"github.com/hexadecimil/offstage/internal/version"
+	"github.com/hexadecimil/offstage/internal/winapps"
 	"github.com/hexadecimil/offstage/internal/wl"
 )
 
@@ -234,6 +235,14 @@ func (s *Server) resolve(name string, withWL bool) (*registry.Screen, screen.Sur
 	if !withWL {
 		return rec, nil, nil
 	}
+	if rec.Kind == screen.KindApps {
+		if winapps.Refresh(rec) {
+			if err := registry.Save(rec); err != nil {
+				return nil, nil, err
+			}
+		}
+		return rec, appsSurface{rec: rec}, nil
+	}
 	if rec.Kind == screen.KindHeadless {
 		b, err := s.browserFor(rec)
 		if err != nil {
@@ -330,7 +339,7 @@ type createIn struct {
 	Name   string `json:"name,omitempty" jsonschema:"optional screen name matching [a-z0-9-]{1,32}; the configured prefix is added; use the returned screen name in later calls"`
 	Size   string `json:"size,omitempty" jsonschema:"WxH in pixels, default 1280x800 (configurable); keep every side at or below 2000"`
 	Mirror *bool  `json:"mirror,omitempty" jsonschema:"open a mirror window on one of the human's workspaces so they can watch. On Linux, leave it out to follow the human's configuration. On Windows, the mirror opens only when requested. Pass true when they asked to see the work or when showing it is the point, false for a screen they have no reason to watch"`
-	Kind   string `json:"kind,omitempty" jsonschema:"cage: native apps and visible Bare on Linux. windows-chrome: headed Chrome on a private Windows desktop"`
+	Kind   string `json:"kind,omitempty" jsonschema:"cage: native apps and visible Bare on Linux. windows-chrome: headed Chrome on a private Windows desktop. windows-apps: native apps on the Windows desktop, moved off screen"`
 }
 
 type mirrorIn struct {
@@ -368,7 +377,7 @@ type shotIn struct {
 	Format   string       `json:"format,omitempty" jsonschema:"png (default) or jpeg"`
 	Cursor   *bool        `json:"cursor,omitempty" jsonschema:"draw the pointer (default true)"`
 	SettleMs int          `json:"settle_ms,omitempty" jsonschema:"wait this long before capturing, for a toast or an animation to settle (default 0)"`
-	Window   string       `json:"window,omitempty" jsonschema:"screen desktop only: capture this window (address from desktop_windows), on any workspace"`
+	Window   string       `json:"window,omitempty" jsonschema:"screen desktop: capture this window (address from desktop_windows), on any workspace. windows-apps screen: a window id from windows (default the newest)"`
 	Path     string       `json:"path,omitempty" jsonschema:"write the image to this file and return the path as text, with no inline image; auto picks <cache dir>/offstage/shots/<screen>-<time>.png"`
 }
 
@@ -589,7 +598,11 @@ func (s *Server) register(srv *mcp.Server) {
 	tool(s, srv, "chrome_navigate", "Open a URL in the page on a Windows headed Chrome screen.", s.chromeNavigate)
 	tool(s, srv, "screen_list", "List your screens (or every session's with all=true).", s.screenList)
 	tool(s, srv, "mirror", "Open (open=true, default) or close (open=false) the human's mirror window for a screen, without touching the screen. Use it when the human asks to watch, or to stop showing a screen.", s.mirror)
-	tool(s, srv, "app_launch", "Run a graphical application inside a screen. Returns its pid and, once it appears, its window.", s.appLaunch)
+	launchDesc := "Run a graphical application inside a screen. Returns its pid and, once it appears, its window."
+	if goos == "windows" {
+		launchDesc += launchNoteWindows
+	}
+	tool(s, srv, "app_launch", launchDesc, s.appLaunch)
 	tool(s, srv, "app_close", "Ask a window of the screen to close gracefully. Window ids change when a window remaps, so take the id from windows rather than from an older reply.", s.appClose)
 	tool(s, srv, "windows", "List the windows of a screen with their ids, titles and app ids.", s.windows)
 	tool(s, srv, "screenshot", "Capture the screen. Returns the image plus its geometry, or with path writes the image to that file and returns the path as text (path auto picks one in the cache dir), which keeps the image out of your context; coordinates for other tools are screen pixels. With screen desktop: the human's output, or with window one of the human's windows on any workspace, without switching it; the geometry adds origin and logical_per_pixel, which map image pixels to the global logical coordinates of the desktop tools.", s.screenshot)
@@ -642,10 +655,12 @@ func (s *Server) screenCreate(in createIn) (*mcp.CallToolResult, error) {
 			return nil, fmt.Errorf("task_id is available only on Linux")
 		}
 		rec, err = s.createHeaded(c, opts)
+	case goos == "windows" && in.Kind == screen.KindApps:
+		rec, err = s.createApps(c, opts)
 	case goos == "linux" && (in.Kind == "" || in.Kind == screen.KindCage):
 		rec, err = screen.Create(c, opts)
 	default:
-		return nil, fmt.Errorf("use kind=cage on Linux or kind=windows-chrome on Windows; headless Bare browsing uses browser_open")
+		return nil, fmt.Errorf("use kind=cage on Linux, or kind=windows-chrome or kind=windows-apps on Windows; headless Bare browsing uses browser_open")
 	}
 	if err != nil {
 		return nil, err
@@ -661,6 +676,10 @@ func (s *Server) screenCreate(in createIn) (*mcp.CallToolResult, error) {
 	if rec.Headed {
 		out["kind"] = "windows-chrome"
 		out["note"] = "coordinates are page pixels; call screen_destroy when done"
+	}
+	if rec.Kind == screen.KindApps {
+		out["kind"] = screen.KindApps
+		out["note"] = windowsAppsNote
 	}
 	if rec.MirrorNote != "" {
 		out["mirror_note"] = rec.MirrorNote
@@ -743,6 +762,9 @@ func (s *Server) appLaunch(in launchIn) (*mcp.CallToolResult, error) {
 	rec, _, err := s.resolve(in.Screen, false)
 	if err != nil {
 		return nil, err
+	}
+	if rec.Kind == screen.KindApps {
+		return s.appsLaunch(rec, in)
 	}
 	if err := screen.RefuseHeadless(rec, "app_launch"); err != nil {
 		return nil, err
@@ -835,6 +857,9 @@ func (s *Server) mirror(in mirrorIn) (*mcp.CallToolResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rec.Kind == screen.KindApps {
+		return nil, fmt.Errorf("a windows-apps screen has no mirror: use screenshot")
+	}
 	if in.Open != nil && !*in.Open {
 		screen.StopMirror(rec.Name)
 		return textResult(map[string]any{"screen": rec.Name, "mirror": "closed"}), nil
@@ -876,7 +901,9 @@ func (s *Server) windows(in screenIn) (*mcp.CallToolResult, error) {
 }
 
 func (s *Server) screenshot(in shotIn) (*mcp.CallToolResult, error) {
-	if err := noWindow(in.Screen, in.Window); err != nil {
+	// window also names a window of a windows-apps screen.
+	appsWindow := goos == "windows" && in.Window != "" && !desktop.IsDesktop(in.Screen)
+	if err := noWindow(in.Screen, in.Window); err != nil && !appsWindow {
 		return nil, err
 	}
 	cursor := true
@@ -898,7 +925,19 @@ func (s *Server) screenshot(in shotIn) (*mcp.CallToolResult, error) {
 	if in.SettleMs > 0 {
 		time.Sleep(time.Duration(min(in.SettleMs, 10000)) * time.Millisecond)
 	}
-	res, err := screen.Shot(cl, o)
+	var res *screen.ShotResult
+	if appsWindow {
+		if rec.Kind != screen.KindApps {
+			return nil, noWindow(in.Screen, in.Window)
+		}
+		img, err := s.appsShot(rec, in.Window)
+		if err != nil {
+			return nil, err
+		}
+		res, err = screen.ShotImage(img, o)
+	} else {
+		res, err = screen.Shot(cl, o)
+	}
 	if err != nil {
 		return nil, err
 	}

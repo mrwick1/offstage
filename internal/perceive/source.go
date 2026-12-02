@@ -11,7 +11,7 @@ import (
 
 // Source reads the nodes of one screen.
 type Source interface {
-	Name() string // "cdp", "atspi" or "ocr"
+	Name() string // "cdp", "atspi", "ocr" or "uia"
 	// Nodes returns every node in document order, unfiltered.
 	Nodes(ctx context.Context) ([]Node, error)
 	// Reveal scrolls the node into view and returns it with fresh coordinates.
@@ -48,12 +48,19 @@ const foreignPortHint = "the DevTools port no longer belongs to this screen; rel
 
 const noSourceHint = "launch the app with debug=true, or run offstage setup for OCR"
 
-// Choose picks the source. want is "auto", "cdp", "atspi" or "ocr".
+// Choose picks the source. want is "auto", "cdp", "atspi", "ocr" or "uia".
+// A windows-apps screen always reads through uia.
 // auto tries CDP when rec.DebugPort > 0, the process recorded as its
 // owner still listens on it and it answers, then AT-SPI when
 // HasApps, then OCR when OCRData exists. It returns CodeNoSource otherwise.
 func Choose(ctx context.Context, rec *registry.Screen, cl screen.Surface, want string) (Source, error) {
 	ocrOK := func() bool { _, err := os.Stat(ocrData); return err == nil }
+	if rec.Kind == screen.KindApps {
+		if want != "auto" && want != "uia" {
+			return nil, fmt.Errorf("a windows-apps screen reads through uia, not %s", want)
+		}
+		return newUIA(rec), nil
+	}
 	switch want {
 	case "cdp":
 		if rec.DebugPort == 0 {

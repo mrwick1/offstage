@@ -7,12 +7,14 @@ import (
 
 	"github.com/hexadecimil/offstage/internal/proc"
 	"github.com/hexadecimil/offstage/internal/registry"
+	"github.com/hexadecimil/offstage/internal/winapps"
 )
 
 // The kinds of screen. A cage screen has the empty Kind in its record.
 const (
 	KindCage     = "cage"
 	KindHeadless = "headless"
+	KindApps     = winapps.Kind // native apps on the Windows desktop
 )
 
 // RefuseHeadless answers CodeUnsupportedKind when rec is a headless screen,
