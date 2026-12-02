@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hexadecimil/offstage/internal/audit"
@@ -67,9 +68,9 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 				}
 			}()
 			var entry *audit.Entry
-			s.mu.Lock()
+			// The timer starts before any wait, so the journal shows queue time.
+			start := time.Now()
 			defer func() {
-				s.mu.Unlock()
 				if entry != nil {
 					s.recordTimeline(*entry, result)
 				}
@@ -83,7 +84,6 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 			}
 			metadata := timelineMetadata(args)
 			journal := journalEntries(original, args)
-			start := time.Now()
 			result, err = s.callBare(ctx, original, args, hasWindow)
 			normalizeBareResult(original, result)
 			// The audit keeps only the code of err, never its text.
@@ -116,22 +116,97 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 	return nil
 }
 
-func (s *Server) callBare(ctx context.Context, name string, args map[string]any, hasWindow bool) (*mcp.CallToolResult, error) {
+// bareLife counts the calls in flight on one Bare client: a call holds the
+// read lock while its RPC runs, and a close takes the write lock, so it waits
+// for them. closed is read and written under that lock.
+type bareLife struct {
+	sync.RWMutex
+	closed bool
+}
+
+var errBareClosed = errors.New("Bare session closed; retry the call")
+
+// lifeOf returns the in-flight guard of b. The caller holds s.mu.
+func (s *Server) lifeOf(b *mcp.ClientSession) *bareLife {
+	if s.bareLife == nil {
+		s.bareLife = map[*mcp.ClientSession]*bareLife{}
+	}
+	l := s.bareLife[b]
+	if l == nil {
+		l = &bareLife{}
+		s.bareLife[b] = l
+	}
+	return l
+}
+
+// sessLock returns the one-slot queue of a Bare session, keyed by backend and
+// session name. The caller holds s.mu.
+func (s *Server) sessLock(key, session string) chan struct{} {
+	if s.bareSess == nil {
+		s.bareSess = map[string]chan struct{}{}
+	}
+	k := key + "\x00" + session
+	c := s.bareSess[k]
+	if c == nil {
+		c = make(chan struct{}, 1)
+		s.bareSess[k] = c
+	}
+	return c
+}
+
+// closeClient closes b after the calls in flight on it end. The caller holds
+// s.mu. A call in flight never takes s.mu, so the wait ends with its RPC.
+func (s *Server) closeClient(b *mcp.ClientSession) {
+	l := s.lifeOf(b)
+	l.Lock()
+	l.closed = true
+	_ = b.Close()
+	l.Unlock()
+	delete(s.bareLife, b)
+}
+
+func (s *Server) hint(key string) string {
+	s.hintMu.Lock()
+	defer s.hintMu.Unlock()
+	return s.bareSessionHints[key]
+}
+
+// setHint remembers the Bare session of the last call on a backend; an empty
+// name forgets it.
+func (s *Server) setHint(key, name string) {
+	s.hintMu.Lock()
+	defer s.hintMu.Unlock()
+	if name == "" {
+		delete(s.bareSessionHints, key)
+		return
+	}
+	if s.bareSessionHints == nil {
+		s.bareSessionHints = map[string]string{}
+	}
+	s.bareSessionHints[key] = name
+}
+
+// journalMu keeps the journal file whole when calls of several sessions end together.
+var journalMu sync.Mutex
+
+// bareClient finds, or starts, the Bare client for the call and removes the
+// screen argument. The caller holds s.mu.
+func (s *Server) bareClient(ctx context.Context, args map[string]any, hasWindow bool) (*mcp.ClientSession, string, error) {
 	key := ""
 	if v, ok := args["screen"]; ok {
 		screenName, ok := v.(string)
 		if !ok || screenName == "" {
-			return nil, fmt.Errorf("screen must name an owned cage screen")
+			return nil, "", fmt.Errorf("screen must name an owned cage screen")
 		}
 		rec, _, err := s.resolve(screenName, false)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if rec.Headed {
-			return nil, fmt.Errorf("use chrome_navigate, snapshot and act on a headed Chrome screen")
+			return nil, "", fmt.Errorf("use chrome_navigate, snapshot and act on a headed Chrome screen")
 		}
 		if rec.Kind == screen.KindHeadless {
-			return nil, fmt.Errorf("use browser_open without screen for a headless Bare session")
+			return nil, "", fmt.Errorf("use browser_open without screen for a headless Bare session")
 		}
 		key = tableKey(rec)
 		if s.bare[key] == nil {
@@ -139,16 +214,16 @@ func (s *Server) callBare(ctx context.Context, name string, args map[string]any,
 			if display == "" {
 				inner, err := registry.ReadInner(rec.Name)
 				if err != nil {
-					return nil, err
+					return nil, "", err
 				}
 				display = inner["WAYLAND_DISPLAY"]
 			}
 			if display == "" {
-				return nil, fmt.Errorf("screen %s has no Wayland socket", rec.Name)
+				return nil, "", fmt.Errorf("screen %s has no Wayland socket", rec.Name)
 			}
 			b, err := bare.Start(ctx, display)
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			s.bare[key] = b
 		}
@@ -160,29 +235,57 @@ func (s *Server) callBare(ctx context.Context, name string, args map[string]any,
 	}
 	b := s.bare[key]
 	if b == nil {
-		return nil, fmt.Errorf("Bare is unavailable; restart the offstage MCP server")
+		return nil, "", fmt.Errorf("Bare is unavailable; restart the offstage MCP server")
+	}
+	return b, key, nil
+}
+
+// callBare runs one Bare call. It takes s.mu only to find the client. Calls on
+// one Bare session run in order; calls on other sessions run at the same time.
+func (s *Server) callBare(ctx context.Context, name string, args map[string]any, hasWindow bool) (*mcp.CallToolResult, error) {
+	sessionName, _ := args["session"].(string)
+	if sessionName == "" {
+		sessionName = "main"
+	}
+	s.mu.Lock()
+	b, key, err := s.bareClient(ctx, args, hasWindow)
+	var life *bareLife
+	var queue chan struct{}
+	if err == nil {
+		life, queue = s.lifeOf(b), s.sessLock(key, sessionName)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case queue <- struct{}{}:
+		defer func() { <-queue }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	life.RLock()
+	if life.closed {
+		life.RUnlock()
+		return nil, errBareClosed
 	}
 	result, err := b.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	life.RUnlock()
 	if err == nil && result != nil {
-		if s.bareSessionHints == nil {
-			s.bareSessionHints = map[string]string{}
-		}
-		sessionName, _ := args["session"].(string)
-		if sessionName == "" {
-			sessionName = "main"
-		}
 		if name == "close" && !result.IsError {
-			delete(s.bareSessionHints, key)
+			s.setHint(key, "")
 		} else {
-			s.bareSessionHints[key] = sessionName
+			s.setHint(key, sessionName)
 		}
 	}
 	return result, err
 }
 
 func (s *Server) closeBare() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for key, b := range s.bare {
-		_ = b.Close()
+		s.closeClient(b)
 		delete(s.bare, key)
 	}
 }
@@ -317,6 +420,8 @@ func writeJournal(entries []report.JournalEntry, failed error, result *mcp.CallT
 		}
 	}
 	id, client := audit.Session()
+	journalMu.Lock()
+	defer journalMu.Unlock()
 	for _, e := range entries {
 		e.Session, e.Client = id, client
 		e.Status, e.PageStatus, e.Failure = status, page, failure
