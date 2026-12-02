@@ -125,6 +125,18 @@ func sessionJournal(path, id string) []byte {
 	return append(bytes.Join(lines, []byte("\n")), '\n')
 }
 
+// SessionJournalEntries returns the journal lines of one agent session, oldest first.
+func SessionJournalEntries(id string) []JournalEntry {
+	var out []JournalEntry
+	for _, l := range bytes.Split(sessionJournal(JournalPath(), id), []byte("\n")) {
+		var e JournalEntry
+		if json.Unmarshal(l, &e) == nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 var quotedText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
 // expectedValue is the value an expect or wait line compares: a typed value or a cookie value.

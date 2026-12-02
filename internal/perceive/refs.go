@@ -16,6 +16,11 @@ type Table struct {
 	refs map[string]string // Key to ref
 	last map[string]Node   // ref to node, from the last Assign
 	src  string            // source name of the last Snapshot or Find, "" before
+	// rev counts SnapshotRev calls. outline is the last one, kept with the
+	// scope it was read with, so that since never diffs two different views.
+	rev     int
+	outline []Node
+	scope   string
 }
 
 // SetSource records the name of the source that the last read came from.
@@ -191,4 +196,28 @@ func (t *Table) NodeAt(x, y, radius int) (Node, bool) {
 		return ns[0], true
 	}
 	return Node{}, false
+}
+
+func outlineScope(o SnapOpts) string {
+	return fmt.Sprintf("%s|%s|%d", o.Mode, o.RootRef, o.MaxNodes)
+}
+
+// keepOutline stores nodes as the outline of a new revision and returns it.
+func (t *Table) keepOutline(nodes []Node, o SnapOpts) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.rev++
+	t.outline, t.scope = append([]Node(nil), nodes...), outlineScope(o)
+	return t.rev
+}
+
+// outlineSince returns the kept outline when rev is the last revision and o
+// reads the same view.
+func (t *Table) outlineSince(rev int, o SnapOpts) ([]Node, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if rev <= 0 || rev != t.rev || t.scope != outlineScope(o) {
+		return nil, false
+	}
+	return t.outline, true
 }

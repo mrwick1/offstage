@@ -10,8 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -174,72 +172,6 @@ func runBareSteps(e *Env, path, browser string) int {
 	if err != nil {
 		return e.errorf("%v", err)
 	}
-	fmt.Fprint(e.Stdout, bareSteps(j, browser))
+	fmt.Fprint(e.Stdout, report.BareSteps(j, browser))
 	return ExitOK
-}
-
-var maskedText = regexp.MustCompile(`"<\d+ chars>"`)
-
-// bareSteps turns the journal of one Bare session into a bare-drive step file.
-func bareSteps(j []report.JournalEntry, browser string) string {
-	if browser == "" {
-		browser = j[0].Browser
-	}
-	n := 0
-	var body []string
-	for _, en := range j {
-		if en.Browser != browser {
-			continue
-		}
-		text := func() string { n++; return `"${TEXT_` + strconv.Itoa(n) + `}"` }
-		ref := strings.HasPrefix(en.Loc, "ref=")
-		var line string
-		switch {
-		case en.Tool == "open" && en.URL != "":
-			line = "open " + en.URL
-		case en.Tool == "step" || en.Tool == "run_steps":
-			line = maskedText.ReplaceAllStringFunc(en.Loc, func(string) string { return text() })
-		case en.Tool == "eval":
-			line = fmt.Sprintf("# eval (%d chars, sha256 %s) not replayable", en.CodeLen, en.CodeHash)
-		case en.Tool != "act":
-			line = "# " + strings.TrimSpace(en.Tool+" "+en.Op)
-		case ref:
-			line = fmt.Sprintf("# %s: find the element by its name (%s)", strings.Replace(en.Loc, "=", " ", 1), en.Op)
-		case en.Op == "goto" && en.URL != "":
-			line = "goto " + en.URL
-		case en.Op == "click" && en.Loc != "":
-			line = "click " + en.Loc
-		case (en.Op == "type" || en.Op == "fill") && en.Loc != "":
-			line = "fill " + en.Loc + " " + text()
-		case en.Op == "press" && en.Key != "":
-			line = "press " + en.Key
-			if en.Loc != "" {
-				line = "press " + en.Loc + " " + en.Key
-			}
-		case en.Op == "scroll" && en.DY != 0:
-			target := en.Loc
-			if target == "" {
-				target = "page"
-			}
-			line = fmt.Sprintf("scroll %s %g", target, en.DY)
-		case en.Op == "wait" && en.Loc != "":
-			line = "wait " + en.Loc + " visible"
-		default:
-			line = "# act " + en.Op
-		}
-		body = append(body, line)
-	}
-	var b strings.Builder
-	b.WriteString("# bare-drive steps from the offstage Bare journal\n")
-	if n > 0 {
-		var vars []string
-		for i := 1; i <= n; i++ {
-			vars = append(vars, "TEXT_"+strconv.Itoa(i))
-		}
-		b.WriteString("# set these variables (the journal keeps no typed text): " + strings.Join(vars, " ") + "\n")
-	}
-	for _, l := range body {
-		b.WriteString(l + "\n")
-	}
-	return b.String()
 }

@@ -45,6 +45,14 @@ Report unsupported Bare pages with
 6. Use `browser_run_steps` or `browser_run_suite` for scripted journeys.
 7. Call `browser_close` for every session you opened before handing back.
 
+A repeat `browser_snapshot` of an unchanged page replies `no change (d1 rev 5); pass full: true for the outline`. Pass `full: true` to get the outline again.
+
+`browser_save_test` writes what you did in a session as a `.steps` file that `browser_run_suite` can run. The `path` must end in `.steps`. Typed text never goes into the file: `fill` lines use `${TEXT_N}`. Lines it cannot rebuild, such as a ref, become comments. Pass `overwrite: true` to replace a file. Give the suite folder a `setup.steps` that logs in, then run it with `browser_run_suite` or `offstage test DIR`.
+
+`offstage test DIR` runs a suite folder from a terminal or CI. Flags: `--workers N`, `--filter TEXT`, `--junit FILE` for a JUnit report, `--var NAME=VALUE` (repeatable) for `${NAME}` in the steps, and `--secrets FILE` for `NAME=value` lines whose values stay hidden in all output. Exit code 0: all passed. 1: a test failed. 2: the run did not start.
+
+`browser_run_suite` runs a failed test once more. Pass `retries: 0` to turn that off. A test that passes on the retry counts as passed and the summary marks it `flaky`.
+
 To show the browser on Linux, first call `screen_create`. Pass `screen` and
 `session` to every `browser_*` call. offstage binds that browser process to the
 screen's Wayland socket. Use the screen name returned by `screen_create`; a
@@ -92,13 +100,22 @@ also registered, do not use it: visible sessions stay isolated only through offs
 3. `snapshot` **first**, not `screenshot`. It lists the elements of the screen as text, one per line, with a ref, a role, a name and screen coordinates. It costs a fraction of the tokens of an image.
 4. `act` on a ref: `click`, `double_click`, `type` (with `text`), `key` (with `keys`), `hover` or `scroll`. The reply lists what changed on the screen, so you often need no new snapshot.
    The diff lists at most 50 added and 50 removed lines, then `+N more`. Pass `max_changes` to change it (negative lists all).
-5. `find` (a regular expression on the name or value, with `timeout_ms`) to wait for an element. Controls, landmarks and headings match first. When none match, page text matches too, so `find` can check a status line or a success message. Use it instead of `wait` plus a screenshot.
-6. `screenshot` only when the snapshot does not explain the screen: a canvas, an image, a layout question. Then `click` / `type` / `key` / `scroll` / `drag` take **screen pixel coordinates**. Use `wait` (stability or title) instead of sleeping. Ask for `screenshot_after` only when you need to see the result; `settle_ms` on `screenshot` waits for a toast or an animation first. Pass `path` (or `path: "auto"` for `<cache dir>/offstage/shots/<screen>-<time>.png`) to write the image to a file and get only the path back. Use it to hand evidence to another agent without the image entering your context.
-7. `screen_destroy` **as soon as you are done**, before handing back to the human. If you keep a screen open between steps, say so.
+   Pass `expect` to check the screen after the action, one line per check: `role=button name="Save" enabled`. A locator is `ref=`, `role=` or `name=` (`name~"part"` for a substring). Checks: `visible`, `hidden`, `enabled`, `disabled`, `checked`, `unchecked`, `focused`, `selected`, `expanded`, `collapsed`, `count N`, `text="x"`, `value="x"` (`~` for a substring). The reply adds `expect: ok` or `expect: FAILED <line>: <why>`. A failed line sets the error flag, but the action has run: look at the screen before you retry.
+5. `steps` runs several native-app steps in one call, by locator instead of ref: one step per line, stops at the first failure. The reply is `ok (N steps, M ms)` or `FAILED line N: ...`. Example:
+   ```
+   click role=button name="Save"
+   type role=textbox name="Name" "Ada"
+   key ctrl+s
+   expect role=text name="Saved" visible
+   ```
+   Verbs: `click`, `double_click`, `hover`, `type LOC "text"`, `scroll LOC up|down|left|right`, `key`, `expect`. An `expect` line retries for `timeout_ms` (default 2000). A locator that matches no element or more than one element fails the line.
+6. `find` (a regular expression on the name or value, with `timeout_ms`) to wait for an element. Controls, landmarks and headings match first. When none match, page text matches too, so `find` can check a status line or a success message. Use it instead of `wait` plus a screenshot.
+7. `screenshot` only when the snapshot does not explain the screen: a canvas, an image, a layout question. Then `click` takes **screen pixel coordinates**. The default `core` tool profile hides `type`, `key`, `scroll` and `drag` by coordinates; the human can set `tools = "all"` in the offstage config to show them. Use `wait` (stability or title) instead of sleeping. Ask for `screenshot_after` only when you need to see the result; `settle_ms` on `screenshot` waits for a toast or an animation first. Pass `path` (or `path: "auto"` for `<cache dir>/offstage/shots/<screen>-<time>.png`) to write the image to a file and get only the path back. Use it to hand evidence to another agent without the image entering your context.
+8. `screen_destroy` **as soon as you are done**, before handing back to the human. If you keep a screen open between steps, say so.
 
 ## Reading the screen as text
 
-`snapshot` picks a source in this order: CDP (an app launched with `debug: true`), then AT-SPI (GTK and Qt apps), then OCR (anything else). The first line names the source: `source=<cdp|atspi|ocr> nodes=<n> truncated=<true|false>`. Every other line is one element: `[<ref>] <role> "<name>" (<x>,<y>)` plus its value, states and level when it has them.
+`snapshot` picks a source in this order: CDP (an app launched with `debug: true`), then AT-SPI (GTK and Qt apps), then OCR (anything else). The first line is `rev: <n>`, the count of snapshots of this screen. The second line names the source: `source=<cdp|atspi|ocr> nodes=<n> truncated=<true|false>`. Pass `since: <n>` with the last rev to get only what changed (`+` added, `-` removed, `~` changed, or `no change`). A `since` that is not the last rev gets `since: unknown rev, full outline` and the full outline. Every other outline line is one element: `[<ref>] <role> "<name>" (<x>,<y>)` plus its value, states and level when it has them.
 
 - Refs are `e<n>` for CDP and AT-SPI, `o<n>` for OCR. A ref keeps naming the same element across snapshots of the same screen.
 - `act` and `find` use the source of your last `snapshot`. They read the interactive elements again and keep only those as current refs. Exception: when `find` matches only page text, it keeps every element as a current ref. A ref from a `full` snapshot that points to a non-interactive element can therefore go stale after `act` or `find`.

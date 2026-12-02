@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,8 +23,9 @@ type fakeTree struct {
 	scrolls []string
 	actions []string
 	actIdx  []int
-	actErr  error    // returned by Scroll and DoAction when set
-	inserts []string // "<bus><path> <text>" per InsertText
+	actErr  error               // returned by Scroll and DoAction when set
+	inserts []string            // "<bus><path> <text>" per InsertText
+	names   map[string][]string // "<bus><path>" to the action names
 }
 
 func (f *fakeTree) Walk(context.Context, []int) ([]accessible, error) {
@@ -39,6 +41,10 @@ func (f *fakeTree) DoAction(_ context.Context, bus, path string, i int) error {
 	f.actions = append(f.actions, bus+path)
 	f.actIdx = append(f.actIdx, i)
 	return f.actErr
+}
+
+func (f *fakeTree) Actions(_ context.Context, bus, path string) ([]string, error) {
+	return f.names[bus+path], nil
 }
 
 func (f *fakeTree) InsertText(_ context.Context, bus, path, text string) error {
@@ -476,5 +482,134 @@ func TestATSPIValueDescLabel(t *testing.T) {
 	}
 	if n[1].Name != "Email" {
 		t.Errorf("entry name %q, want Email", n[1].Name)
+	}
+}
+
+// TestWalkAppOrder checks that the parallel walk lists the same objects in the
+// same order as a serial preorder walk: a hidden object and its subtree, an
+// object that fails to read and a child on another bus are dropped, and the
+// limit cuts the preorder.
+func TestWalkAppOrder(t *testing.T) {
+	kids := map[string][]string{
+		"/r": {"/a", "/b", "/c"}, "/a": {"/a1", "/a2"}, "/a1": {"/a1x"}, "/b": {"/b1", "/b2"},
+		"/b1": {"/b1x"}, "/c": {"/c1", ":2/far"}, "/c1": {"/c1x", "/c1y"},
+	}
+	hidden := map[string]bool{"/a1": true}
+	broken := map[string]bool{"/b": true}
+	read := func(_ context.Context, r atspiRef, pid int) (accessible, []atspiRef, error) {
+		p := string(r.Path)
+		if broken[p] {
+			return accessible{}, nil, errors.New("gone")
+		}
+		o := accessible{Bus: r.Bus, Path: p, PID: pid, Role: "panel", States: []string{"showing"}}
+		if hidden[p] {
+			o.States = nil
+		}
+		var refs []atspiRef
+		for _, k := range kids[p] {
+			if b, path, ok := strings.Cut(k, "/"); ok && b != "" {
+				refs = append(refs, atspiRef{Bus: b, Path: dbus.ObjectPath("/" + path)})
+			} else {
+				refs = append(refs, atspiRef{Bus: r.Bus, Path: dbus.ObjectPath(k)})
+			}
+		}
+		return o, refs, nil
+	}
+	app := atspiApp{root: atspiRef{Bus: ":1", Path: "/r"}, pid: 9}
+	want := []string{"/r", "/a", "/a2", "/c", "/c1", "/c1x", "/c1y"}
+	paths := func(objs []accessible) []string {
+		var out []string
+		for _, o := range objs {
+			out = append(out, o.Path)
+		}
+		return out
+	}
+	for _, limit := range []int{100, 4} {
+		for _, workers := range []int{1, 3, 8} {
+			objs, err := walkApp(context.Background(), app, limit, workers, read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := paths(objs); !slices.Equal(got, want[:min(limit, len(want))]) {
+				t.Errorf("limit %d workers %d: got %v, want %v", limit, workers, got, want[:min(limit, len(want))])
+			}
+			if objs[1].Parent != "/r" || objs[2].Parent != "/a" {
+				t.Errorf("limit %d workers %d: parents %q %q", limit, workers, objs[1].Parent, objs[2].Parent)
+			}
+		}
+	}
+}
+
+func TestClickAction(t *testing.T) {
+	for _, c := range []struct {
+		names []string
+		want  int
+	}{
+		{nil, -1},
+		{[]string{"Click"}, 0},
+		{[]string{"window.close", "Activate"}, 1},
+		{[]string{"menu.popup", "Press"}, 1},
+		{[]string{"Toggle"}, 0},
+		{[]string{"clipboard.copy", "link.open"}, -1},
+	} {
+		if got := clickAction(c.names); got != c.want {
+			t.Errorf("clickAction(%v) = %d, want %d", c.names, got, c.want)
+		}
+	}
+}
+
+// actClick snapshots a one-button tree and acts on the button.
+func actClick(t *testing.T, f *fakeTree, op string) (string, *fakeInput, error) {
+	t.Helper()
+	fastTiming(t)
+	src := newATSPIWith(f, []int{1}, 1280, 800)
+	tb := NewTable()
+	if _, _, err := Snapshot(context.Background(), src, tb, SnapOpts{Mode: ModeFull}); err != nil {
+		t.Fatal(err)
+	}
+	in := &fakeInput{}
+	d, err := act(context.Background(), in, src, tb, ActOp{Ref: "e1", Op: op})
+	return d.String(), in, err
+}
+
+// A click goes through the click action when the node has one: no pointer,
+// and the reply says path=atspi. The pointer does everything else.
+func TestActClickChoosesAction(t *testing.T) {
+	btn := func() *fakeTree {
+		return &fakeTree{objs: []accessible{obj("/b", "push button", "OK", [4]int{10, 10, 20, 20}, "enabled")},
+			names: map[string][]string{":1.5/b": {"menu.popup", "Click"}}}
+	}
+	f := btn()
+	out, in, err := actClick(t, f, "click")
+	if err != nil || !strings.HasPrefix(out, "path=atspi\n") || len(in.calls) != 0 ||
+		!slices.Equal(f.actions, []string{":1.5/b"}) || !slices.Equal(f.actIdx, []int{1}) {
+		t.Fatalf("click: err %v, out %q, pointer %v, DoAction %v %v; want path=atspi, action 1, no pointer", err, out, in.calls, f.actions, f.actIdx)
+	}
+	f = btn()
+	out, in, err = actClick(t, f, "double_click")
+	if err != nil || strings.Contains(out, "path=") || len(in.calls) == 0 || len(f.actions) != 0 {
+		t.Fatalf("double_click: err %v, out %q, pointer %v, DoAction %v; want the pointer", err, out, in.calls, f.actions)
+	}
+	f = btn()
+	f.names = nil
+	out, in, err = actClick(t, f, "click")
+	if err != nil || strings.Contains(out, "path=") || len(in.calls) == 0 || len(f.actions) != 0 {
+		t.Fatalf("no action: err %v, out %q, pointer %v, DoAction %v; want the pointer", err, out, in.calls, f.actions)
+	}
+	f = btn()
+	f.actErr = errRefused
+	out, in, err = actClick(t, f, "click")
+	if err != nil || strings.Contains(out, "path=") || len(in.calls) == 0 || len(f.actions) != 1 {
+		t.Fatalf("refused: err %v, out %q, pointer %v, DoAction %v; want one DoAction, then the pointer", err, out, in.calls, f.actions)
+	}
+}
+
+// A text field takes the click as a focus: its action would press Enter.
+func TestActClickTextboxUsesPointer(t *testing.T) {
+	f := &fakeTree{objs: []accessible{obj("/e", "entry", "Name", [4]int{10, 10, 100, 20}, "enabled", "editable")},
+		names: map[string][]string{":1.5/e": {"activate"}}}
+	out, in, err := actClick(t, f, "click")
+	if err != nil || strings.Contains(out, "path=") || len(in.calls) == 0 || len(f.actions) != 0 {
+		t.Fatalf("err %v, out %q, pointer %v, DoAction %v; want the pointer", err, out, in.calls, f.actions)
 	}
 }

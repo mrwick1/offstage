@@ -178,6 +178,15 @@ snapshot names the source. For CDP-backed native app snapshots, launch an Electr
 for it. GTK and Qt apps need the AT-SPI bus, and OCR needs `offstage setup`.
 `offstage doctor` checks both.
 
+`steps` runs a script of native-app steps in one call, by locator instead of
+ref: `click role=button name="Save"`, `type role=textbox name="Name" "text"`,
+`key ctrl+s`, `scroll LOC down`, `expect LOC visible`. One step per line. It
+stops at the first failure and replies `ok (N steps, X ms)` or `FAILED line
+N: ...`. A locator that matches no element or more than one fails. An `expect`
+line retries for `timeout_ms` (default 2000). It works on Linux (AT-SPI) and
+on Windows `windows-apps` screens (UI Automation), where `key` and `hover` are
+refused as for `act`.
+
 A screen normally opens a mirror window on one of your spare workspaces, 6
 to 9 by default. Switch to it with your usual workspace binding to watch the
 agent live. Nothing you do there reaches the agent: the mirror shows the
@@ -200,6 +209,23 @@ State files contain live credentials. Never commit or share their contents.
 Legacy Chrome profiles are not imported into Bare. Existing profile files stay
 on disk and can still be managed with `offstage profile`.
 
+### Browser tests
+
+`offstage test DIR [--workers N] [--filter TEXT] [--junit FILE] [--var NAME=VALUE]... [--secrets FILE]` runs a Bare
+suite folder: `setup.steps` (the login) and one `NAME.steps` for each test. It
+prints the Bare summary. The exit code is 0 when all tests pass, 1 when a test
+fails and 2 when the run could not start (bad arguments, missing folder, no
+Bare). `--junit FILE` writes a JUnit XML file with one testcase for each
+`NAME.steps`. `--var NAME=VALUE` (repeatable) sets `${NAME}` in the steps.
+`--secrets FILE` reads `NAME=value` lines whose values stay out of the output.
+The command works on Linux and Windows.
+
+An agent saves a manual check as a test with `browser_save_test` (`path` of a
+`.steps` file, optional `from` and `overwrite`). It writes the successful Bare
+calls of the session and the `expect` lines the agent passed. Typed text stays
+out of the file: `fill` lines use `${TEXT_N}`, so pass those as `vars` (or
+`--var TEXT_1=...` to `offstage test`).
+
 ## Configuration
 
 A screen is a virtual monitor of `width` × `height` pixels. Screenshots have
@@ -217,6 +243,14 @@ read by every command, so a change applies to the next screen or mirror
 without restarting anything. A key offstage does not know, or a value out of
 range, makes it refuse the whole file rather than run on the defaults in
 silence.
+
+The tool profile is one top-level key. Write it before the first `[table]`.
+The default, `tools = "core"`, hides the low-level tools (`double_click`,
+`move`, `type`, `key`, `scroll`, `drag`, `batch` and the Bare `browser_route`,
+`browser_emulate`, `browser_storage`, `browser_downloads`,
+`browser_notifications`, `browser_links`) to save tokens. `act`, `steps` and
+`browser_act` cover their use. `tools = "all"` registers every tool.
+`OFFSTAGE_TOOLS=all` wins over the file.
 
 ```toml
 [screen]

@@ -7,7 +7,7 @@ var goos = runtime.GOOS
 
 // offLinux lists native tools available off Linux. Bare tools are registered
 // separately on every platform.
-var offLinux = map[string]bool{"report_issue": true}
+var offLinux = map[string]bool{"report_issue": true, "browser_save_test": true}
 
 // available reports whether the tool is registered on this system.
 func available(name string) bool {
@@ -20,7 +20,7 @@ func available(name string) bool {
 var windowsTools = map[string]bool{
 	"screen_create": true, "screen_destroy": true, "screen_list": true, "mirror": true,
 	"screenshot": true, "click": true, "double_click": true, "type": true, "key": true,
-	"scroll": true, "move": true, "drag": true, "snapshot": true, "act": true, "find": true, "read_page": true,
+	"scroll": true, "move": true, "drag": true, "snapshot": true, "act": true, "steps": true, "find": true, "read_page": true,
 	"app_launch": true, "app_close": true, "windows": true, "wait": true,
 }
 

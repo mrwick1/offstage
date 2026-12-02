@@ -19,7 +19,12 @@ import (
 	"github.com/hexadecimil/offstage/internal/screen"
 )
 
-func connect(t *testing.T) *mcp.ClientSession { return connectCfg(t, config.Default()) }
+// connect lists every tool: the tests call the low-level ones that the default core profile hides.
+func connect(t *testing.T) *mcp.ClientSession {
+	cfg := config.Default()
+	cfg.Tools = "all"
+	return connectCfg(t, cfg)
+}
 
 func connectCfg(t *testing.T, cfg config.Config) *mcp.ClientSession {
 	t.Helper()
@@ -58,7 +63,7 @@ func TestToolsRegistered(t *testing.T) {
 		"screenshot", "click", "double_click", "move", "scroll", "drag", "type", "key", "wait", "batch", "setup",
 		"record_start", "record_stop", "clipboard_get", "clipboard_set", "read_selection",
 		"desktop_windows", "desktop_focus", "desktop_move", "desktop_type", "desktop_key", "desktop_workspace",
-		"snapshot", "act", "find", "watch", "read_page", "notify_list", "notify_act", "notify_wait", "report_issue", "task_create", "task_inspect", "task_launch", "task_close", "task_wait", "condition_wait", "condition_cursor", "task_timeline"}
+		"snapshot", "act", "steps", "find", "watch", "read_page", "notify_list", "notify_act", "notify_wait", "report_issue", "browser_save_test", "task_create", "task_inspect", "task_launch", "task_close", "task_wait", "condition_wait", "condition_cursor", "task_timeline"}
 	got := map[string]*mcp.Tool{}
 	for _, tl := range res.Tools {
 		got[tl.Name] = tl

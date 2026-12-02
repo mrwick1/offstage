@@ -101,6 +101,9 @@ type Config struct {
 	Guard        Guard
 	Report       Report
 	Update       Update
+	// Tools is the tool profile: core (the default) hides the low-level
+	// tools to save tokens; all registers every tool (OFFSTAGE_TOOLS wins).
+	Tools string
 
 	Path   string // the config file looked at
 	Loaded bool   // the file existed and was applied
@@ -151,6 +154,7 @@ func Default() Config {
 		},
 		Report: Report{URL: "https://beta.mrwick.dev", Screenshots: true, AgentRule: true},
 		Update: Update{Auto: true},
+		Tools:  "core",
 	}
 }
 
@@ -175,7 +179,19 @@ func Path() string {
 // Load returns the defaults overridden by the config file when it exists.
 // A file that cannot be read or fails validation is an error: running on
 // the defaults without a word would hide a typo.
-func Load() (Config, error) { return LoadFile(Path()) }
+func Load() (Config, error) {
+	cfg, err := LoadFile(Path())
+	if err != nil {
+		return cfg, err
+	}
+	if v := os.Getenv("OFFSTAGE_TOOLS"); v != "" {
+		cfg.Tools = strings.ToLower(strings.TrimSpace(v))
+		if err := cfg.Validate(); err != nil {
+			return cfg, fmt.Errorf("OFFSTAGE_TOOLS: %w", err)
+		}
+	}
+	return cfg, nil
+}
 
 // LoadFile is Load for an explicit path; a missing file yields the defaults.
 func LoadFile(path string) (Config, error) {
@@ -212,6 +228,7 @@ func Fallback() Config {
 // file is the shape of config.toml. Every key is optional; unknown keys
 // are rejected.
 type file struct {
+	Tools  string `toml:"tools"` // top-level key: write it before the first [table]
 	Screen struct {
 		Width         *int   `toml:"width"`
 		Height        *int   `toml:"height"`
@@ -360,6 +377,9 @@ func Apply(cfg *Config, text string) error {
 	if f.Screen.Dialogs != "" {
 		cfg.Dialogs = strings.ToLower(strings.TrimSpace(f.Screen.Dialogs))
 	}
+	if f.Tools != "" {
+		cfg.Tools = strings.ToLower(strings.TrimSpace(f.Tools))
+	}
 	if f.Guard.Enabled != "" {
 		cfg.Guard.Enabled = strings.ToLower(strings.TrimSpace(f.Guard.Enabled))
 	}
@@ -448,6 +468,11 @@ func (c Config) Validate() error {
 	}
 	if c.Dialogs != "" && c.Dialogs != "cage" && c.Dialogs != "host" {
 		return fmt.Errorf("screen.dialogs: %q is not cage or host", c.Dialogs)
+	}
+	switch c.Tools {
+	case "all", "core":
+	default:
+		return fmt.Errorf("tools: %q is not all or core", c.Tools)
 	}
 	switch c.Guard.Enabled {
 	case "desktop", "all", "off":
