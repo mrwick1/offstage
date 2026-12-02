@@ -110,3 +110,28 @@ Setup: the same VM (Windows 11 Pro, `-vga std`, no GPU). The spike `tests/window
 ### Ruling
 
 The hidden desktop cannot drive every app. UWP apps leave it. DirectX-rendered content (WPF, WinUI) captures blank with `PrintWindow`. Posted mouse input works only for Chrome, and posted keys carry no modifiers. UIA is the reliable input path for WPF and Chrome. A hidden-desktop screen fits Win32, WinForms and Chromium/Electron apps, with UIA for input. "Any app" needs a full separate session, for example Windows Sandbox or a VM.
+
+## Spike M: apps on the human's desktop (2026-12-02)
+
+Question: can an agent drive apps on the human's own desktop without taking the human's focus or cursor?
+
+Setup: the same VM. The spike `tests/windows/spike-maindesk` runs in the interactive session through the scheduled task `spikem`. A stand-in for the human's window (`apps.ps1 human`) clicks itself when shown and sends a zero mouse move every second. It does this from its own process, so the spike that starts the agent's apps holds no foreground rights. The spike starts WinForms, WPF, Notepad, Paint, Calculator, Settings and Character Map with `STARTF_USESHOWWINDOW` and `SW_SHOWNOACTIVATE`. It moves each window to the bottom of the z-order, then to x = -4000. It captures each window with `PrintWindow` and with Windows.Graphics.Capture (`wgc/`, a .NET 9 helper). It acts through the managed UIA client and window messages. A monitor reads the foreground window and the cursor every 20 ms.
+
+An earlier run had a notification toast as the foreground window, and a second run sent the human's input from the spike process. Both gave false focus changes at launch. The results below are from the third run.
+
+### Results
+
+| Check | Result |
+| --- | --- |
+| Launch of all 7 apps, Calculator and Settings included | Pass: no foreground change, no cursor change |
+| WGC capture, bottom of z-order and off-screen | Pass for all 7 apps, XAML, WPF and UWP content included. 80 to 600 ms per window. `D3D_DRIVER_TYPE_HARDWARE` works on the VM's basic display adapter. Borderless capture was allowed without a prompt. |
+| `PrintWindow` on the human's desktop | Full content for all 7 apps after they finish loading. 40 to 400 ms. |
+| UIA act, off-screen | Calculator 7 + 8 = 15 by `Invoke` (AutomationId `num7Button` and others). WPF `Invoke` and `SetValue`. Notepad `SetValue`. Settings `SelectionItem.Select`. All pass. |
+| UIA and focus | Fail: each UIA action above made its app the foreground window. The human window got the focus back only when the agent's windows closed. |
+| Window messages and focus | Pass: `BM_CLICK` on the WinForms button and posted `WM_CHAR` into Notepad worked with no foreground change. |
+| WinForms through the managed UIA client | Fail: the button shows as `Pane` with no patterns. Hypothesis: the managed client has no proxy for `WindowsForms10.*` classes. To verify with the native UIA COM client. |
+| Packaged apps right after launch | Calculator and Settings show the splash screen for about 20 s while not active. Then they load. |
+
+### Ruling
+
+On the human's desktop, launch and capture work for every app tested, without a touch on the focus or cursor. Input is the open problem. UIA actions take the foreground, so keys that the human types at that moment can go to the agent's app. Window messages do not take the foreground, but they work only for some apps (see spike B2). Next probe: `WS_EX_NOACTIVATE` on the agent's windows before a UIA action, and the native UIA COM client.
