@@ -402,6 +402,7 @@ var shared = map[string]bool{"explorer.exe": true, "ApplicationFrameHost.exe": t
 func main() {
 	flag.StringVar(&out, "out", `C:\spike-b2`, "output directory")
 	settle := flag.Duration("settle", 15*time.Second, "wait for apps to start")
+	uwp := flag.Bool("uwp", false, "also start Calculator and Settings; they open on the human's desktop")
 	flag.Parse()
 	runtime.LockOSThread()
 	os.MkdirAll(out, 0o755)
@@ -446,6 +447,15 @@ func main() {
 		{"paint", deskA, []string{filepath.Join(os.Getenv("LOCALAPPDATA"), `Microsoft\WindowsApps\mspaint.exe`)}},
 		{"charmap-a", deskA, []string{`C:\Windows\System32\charmap.exe`}},
 		{"charmap-b", deskB, []string{`C:\Windows\System32\charmap.exe`}},
+	}
+	if *uwp {
+		apps = append(apps, struct {
+			name, desk string
+			argv       []string
+		}{"calc", deskA, []string{`C:\Windows\System32\calc.exe`}}, struct {
+			name, desk string
+			argv       []string
+		}{"settings", deskA, []string{`C:\Windows\explorer.exe`, "ms-settings:about"}})
 	}
 	for _, a := range apps {
 		h, pid, err := launch(a.desk, a.argv)

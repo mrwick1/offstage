@@ -87,7 +87,7 @@ Not tested: Chrome on a domain-joined machine (Chrome skips the test there) and 
 
 ## Spike B2: hidden desktop, open items (2026-12-02)
 
-Setup: the same VM (Windows 11 Pro, `-vga std`, no GPU). The spike `tests/windows/spike-hiddendesk2` runs in the interactive session through the scheduled task `spikeb2`. It creates two desktops, `hc-b2-a` and `hc-b2-b`. Test apps: a WinForms form and a WPF window from `apps.ps1`, Chrome 159 with the occlusion flags and `--force-renderer-accessibility`, Notepad, Paint, Calculator, Settings and Character Map. Posted clicks use `ChildWindowFromPointEx` and `WM_LBUTTONDOWN`/`WM_LBUTTONUP` with client coordinates. UIA actions use the managed UIA client in `uia.ps1`, started on the hidden desktop. Calculator and Settings ran in the first run only.
+Setup: the same VM (Windows 11 Pro, `-vga std`, no GPU). The spike `tests/windows/spike-hiddendesk2` runs in the interactive session through the scheduled task `spikeb2`. It creates two desktops, `hc-b2-a` and `hc-b2-b`. Test apps: a WinForms form and a WPF window from `apps.ps1`, Chrome 159 with the occlusion flags and `--force-renderer-accessibility`, Notepad, Paint, Calculator, Settings and Character Map. Posted clicks use `ChildWindowFromPointEx` and `WM_LBUTTONDOWN`/`WM_LBUTTONUP` with client coordinates. UIA actions use the managed UIA client in `uia.ps1`, started on the hidden desktop. Calculator and Settings ran in the first run only. Run the spike with `-uwp` to start them again.
 
 ### Results
 
