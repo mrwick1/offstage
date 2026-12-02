@@ -32,7 +32,8 @@ type tree interface {
 	Walk(ctx context.Context, pids []int) ([]accessible, error)
 	Scroll(ctx context.Context, bus, path string) error // Component.ScrollTo
 	DoAction(ctx context.Context, bus, path string, i int) error
-	InsertText(ctx context.Context, bus, path, text string) error // at the caret, or at the end
+	Actions(ctx context.Context, bus, path string) ([]string, error) // the names of the Action interface
+	InsertText(ctx context.Context, bus, path, text string) error    // at the caret, or at the end
 }
 
 const atspiHint = "start the a11y bus (at-spi-bus-launcher) or use source=ocr"
@@ -342,6 +343,46 @@ func (s *atspiSource) Press(ctx context.Context, key string) error {
 		return actErr(key, err, hint)
 	}
 	return nil
+}
+
+// errNoClick means that the node has no action that a click triggers.
+var errNoClick = errors.New("the object has no click action")
+
+// clickNames are the names, lower case, of the actions that a click triggers:
+// GTK names them Click and Activate, Qt Press and Toggle.
+var clickNames = []string{"click", "press", "activate", "toggle"}
+
+// clickAction returns the index of the first action in names that a click
+// triggers, or -1.
+func clickAction(names []string) int {
+	return slices.IndexFunc(names, func(n string) bool { return slices.Contains(clickNames, strings.ToLower(n)) })
+}
+
+// Click presses the node through its click action, without the pointer. A
+// text field and the title of a menu bar are left to the pointer: their
+// action does not do what a click does.
+func (s *atspiSource) Click(ctx context.Context, key string) error {
+	if menuTitle(s, key) {
+		return errNoClick
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o, err := s.known(key)
+	if err != nil {
+		return err
+	}
+	if atspiRoles[o.Role] == "textbox" {
+		return errNoClick
+	}
+	names, err := s.t.Actions(ctx, o.Bus, o.Path)
+	if err != nil {
+		return err
+	}
+	i := clickAction(names)
+	if i < 0 {
+		return errNoClick
+	}
+	return s.t.DoAction(ctx, o.Bus, o.Path, i)
 }
 
 // Insert inserts text into the node through EditableText, without focus or keys.
@@ -664,6 +705,20 @@ func (d *dbusTree) Scroll(ctx context.Context, bus, path string) error {
 
 func (d *dbusTree) DoAction(ctx context.Context, bus, path string, i int) error {
 	return d.ok(ctx, bus, path, "org.a11y.atspi.Action.DoAction", int32(i))
+}
+
+// Actions lists the names of the actions of an object. An object without the
+// Action interface answers an error.
+func (d *dbusTree) Actions(ctx context.Context, bus, path string) ([]string, error) {
+	var acts []struct{ Name, Desc, Key string }
+	if err := d.call(ctx, bus, path, "org.a11y.atspi.Action.GetActions", &acts); err != nil {
+		return nil, err
+	}
+	names := make([]string, len(acts))
+	for i, a := range acts {
+		names[i] = a.Name
+	}
+	return names, nil
 }
 
 // InsertText inserts text at the caret. A caret of -1 (unknown) inserts at the end.

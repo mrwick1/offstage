@@ -209,6 +209,8 @@ type Diff struct {
 	Changed        []Change
 	// MoreAdded and MoreRemoved count the nodes Cap dropped.
 	MoreAdded, MoreRemoved int
+	// Path names how the input went when it was not the pointer: "atspi".
+	Path string
 }
 
 // DefaultMaxChanges is the cap on added and on removed lines when the caller sets none.
@@ -274,6 +276,10 @@ func (d Diff) Empty() bool {
 
 // String writes removed, added, then changed nodes, one line each.
 func (d Diff) String() string {
+	if p := d.Path; p != "" {
+		d.Path = ""
+		return "path=" + p + "\n" + d.String()
+	}
 	if d.Empty() {
 		return "no change"
 	}

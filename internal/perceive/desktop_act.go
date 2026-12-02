@@ -61,7 +61,7 @@ func DesktopAct(ctx context.Context, p desktop.Pointer, d desktop.Desktop, wins 
 
 func desktopAct(ctx context.Context, input func(addr string) inputter, wins []hypr.Client, src Source, t *Table, op ActOp) (string, error) {
 	path := ""
-	diff, err := actWith(ctx, src, t, op, func(n Node, press bool) error {
+	diff, err := actWith(ctx, src, t, op, nil, func(n Node, press bool) error {
 		var err error
 		path, err = desktopSend(ctx, input, wins, src, n, press, op)
 		return err

@@ -144,11 +144,21 @@ var ops = map[string]bool{"click": true, "double_click": true, "type": true, "ke
 // ValidOp reports whether Act knows op.
 func ValidOp(op string) bool { return ops[op] }
 
+// clicker is a Source that clicks a node through the application's own
+// action, without the pointer. It answers an error when it cannot.
+type clicker interface {
+	Click(ctx context.Context, key string) error
+}
+
 func act(ctx context.Context, in inputter, src Source, t *Table, op ActOp) (Diff, error) {
 	if a, ok := src.(actor); ok {
-		return actWith(ctx, src, t, op, func(n Node, _ bool) error { return a.Do(ctx, n.Key, op) })
+		return actWith(ctx, src, t, op, nil, func(n Node, _ bool) error { return a.Do(ctx, n.Key, op) })
 	}
-	return actWith(ctx, src, t, op, func(n Node, press bool) error {
+	var direct func(Node) error
+	if c, ok := src.(clicker); ok && op.Op == "click" {
+		direct = func(n Node) error { return c.Click(ctx, n.Key) }
+	}
+	return actWith(ctx, src, t, op, direct, func(n Node, press bool) error {
 		var err error
 		switch {
 		case press:
@@ -193,8 +203,10 @@ func direction(op ActOp) string {
 
 // actWith resolves and aims the ref as act does, runs send, waits for the
 // tree to settle, and returns the diff. press tells send to use src.Press.
-// The node is empty for the op "key".
-func actWith(ctx context.Context, src Source, t *Table, op ActOp, send func(n Node, press bool) error) (Diff, error) {
+// The node is empty for the op "key". When direct is set and answers nil for
+// the node, the op is done: there is no aim and no send, and the diff has
+// Path "atspi". Any other answer goes on with aim and send.
+func actWith(ctx context.Context, src Source, t *Table, op ActOp, direct func(n Node) error, send func(n Node, press bool) error) (Diff, error) {
 	if !ops[op.Op] {
 		return Diff{}, fmt.Errorf("unknown op %q (click, double_click, type, key, hover, scroll)", op.Op)
 	}
@@ -210,7 +222,7 @@ func actWith(ctx context.Context, src Source, t *Table, op ActOp, send func(n No
 	before := Filter(fresh, m, "")
 	t.fillRefs(before) // so that the removed lines of the diff carry their refs
 	var n Node
-	press := false
+	press, done := false, false
 	if op.Op != "key" { // key goes to the focus: it never touches the node
 		if n, err = resolve(old, fresh, before); err != nil {
 			return Diff{}, err
@@ -221,13 +233,17 @@ func actWith(ctx context.Context, src Source, t *Table, op ActOp, send func(n No
 					"%s %q has no reliable coordinates for %s", n.Role, n.Name, op.Op)
 			}
 			press = true
+		} else if direct != nil && direct(n) == nil {
+			done = true
 		} else if n, press, err = aim(ctx, src, n, op.Op); err != nil {
 			return Diff{}, err
 		}
 	}
 
-	if err := send(n, press); err != nil {
-		return Diff{}, err
+	if !done {
+		if err := send(n, press); err != nil {
+			return Diff{}, err
+		}
 	}
 
 	after, err := settle(ctx, src, m, before)
@@ -235,7 +251,11 @@ func actWith(ctx context.Context, src Source, t *Table, op ActOp, send func(n No
 		return Diff{}, err
 	}
 	t.Assign(after)
-	return DiffNodes(before, after).Cap(op.MaxChanges), nil
+	d := DiffNodes(before, after).Cap(op.MaxChanges)
+	if done {
+		d.Path = "atspi"
+	}
+	return d, nil
 }
 
 // aim readies n for the pointer input of op. It waits for a stable
