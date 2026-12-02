@@ -77,7 +77,11 @@ func runDoctor(e *Env) int {
 	if rt := os.Getenv("XDG_RUNTIME_DIR"); rt == "" {
 		add("XDG_RUNTIME_DIR", "fail", "unset; the registry and Hyprland's sockets need it")
 	} else {
-		add("XDG_RUNTIME_DIR", "ok", rt)
+		note := rt
+		if os.Getenv("OFFSTAGE_XDG_RUNTIME_FALLBACK") == "1" {
+			note += " (not set in the environment; offstage used /run/user/<uid>)"
+		}
+		add("XDG_RUNTIME_DIR", "ok", note)
 	}
 
 	inst, err := hypr.Discover()
