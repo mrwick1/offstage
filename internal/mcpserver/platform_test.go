@@ -28,7 +28,7 @@ func TestToolsOffLinux(t *testing.T) {
 	t.Cleanup(func() { goos = previous })
 	got := toolNames(t)
 	for _, name := range []string{"report_issue", "browser_save_test", "screen_create", "screen_destroy", "screen_list", "chrome_navigate",
-		"mirror", "screenshot", "snapshot", "act", "find", "click", "type", "app_launch", "app_close", "windows", "wait"} {
+		"mirror", "screenshot", "snapshot", "act", "steps", "find", "click", "type", "app_launch", "app_close", "windows", "wait"} {
 		if !slices.Contains(got, name) {
 			t.Errorf("tool %s missing", name)
 		}

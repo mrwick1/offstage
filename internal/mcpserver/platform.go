@@ -20,7 +20,7 @@ func available(name string) bool {
 var windowsTools = map[string]bool{
 	"screen_create": true, "screen_destroy": true, "screen_list": true, "mirror": true,
 	"screenshot": true, "click": true, "double_click": true, "type": true, "key": true,
-	"scroll": true, "move": true, "drag": true, "snapshot": true, "act": true, "find": true, "read_page": true,
+	"scroll": true, "move": true, "drag": true, "snapshot": true, "act": true, "steps": true, "find": true, "read_page": true,
 	"app_launch": true, "app_close": true, "windows": true, "wait": true,
 }
 
