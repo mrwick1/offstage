@@ -78,3 +78,22 @@ func TestBuildCarriesJournal(t *testing.T) {
 		t.Errorf("manifest %+v", m)
 	}
 }
+
+func TestStepLineHidesExpectedValues(t *testing.T) {
+	for _, in := range []string{
+		`expect label="Card" value="4111111111111111"`,
+		`wait css="#pin" value~"98765"`,
+		`expect cookie sid value="abc123secretvalue"`,
+		`expect cookie sid value~"abc123secret"`,
+	} {
+		out := StepLine(in)
+		for _, secret := range []string{"4111111111111111", "98765", "abc123secret"} {
+			if strings.Contains(out, secret) {
+				t.Errorf("StepLine(%q) = %q keeps %q", in, out, secret)
+			}
+		}
+	}
+	if got := StepLine(`expect label="Card" visible`); got != `expect label="Card" visible` {
+		t.Errorf("a locator name must stay: %q", got)
+	}
+}

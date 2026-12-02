@@ -127,9 +127,13 @@ func sessionJournal(path, id string) []byte {
 
 var quotedText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
+// expectedValue is the value an expect or wait line compares: a typed value or a cookie value.
+var expectedValue = regexp.MustCompile(`\bvalue([=~])"(?:[^"\\]|\\.)*"`)
+
 // StepLine makes a step file line safe for the journal. The quoted text of
 // type and fill becomes "<N chars>". A line that can hold a secret (cookie,
-// save-state, expect js) keeps its first word only.
+// save-state, expect js) keeps its first word only. The value that an expect
+// or wait line compares becomes "<hidden>".
 func StepLine(line string) string {
 	line = strings.TrimSpace(line)
 	f := strings.Fields(line)
@@ -146,6 +150,8 @@ func StepLine(line string) string {
 			return line[:last[0]] + `"<` + strconv.Itoa(n) + ` chars>"` + line[last[1]:]
 		}
 		return f[0]
+	case f[0] == "expect" || f[0] == "wait":
+		return expectedValue.ReplaceAllString(line, `value$1"<hidden>"`)
 	}
 	return line
 }
