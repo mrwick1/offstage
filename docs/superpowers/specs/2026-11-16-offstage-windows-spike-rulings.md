@@ -84,3 +84,29 @@ Cause: Chrome's password manager tests for a blank Windows password with `LogonU
 Fix: `internal/headless` writes `Local State` with `os_password_blank = false` and `os_password_last_changed` at the largest int64 into each new profile before Chrome starts. Check: the `internal/headless` and `mcpserver` headless tests in the VM gave 0 new 4625 events.
 
 Not tested: Chrome on a domain-joined machine (Chrome skips the test there) and Chrome versions after 157.
+
+## Spike B2: hidden desktop, open items (2026-12-02)
+
+Setup: the same VM (Windows 11 Pro, `-vga std`, no GPU). The spike `tests/windows/spike-hiddendesk2` runs in the interactive session through the scheduled task `spikeb2`. It creates two desktops, `hc-b2-a` and `hc-b2-b`. Test apps: a WinForms form and a WPF window from `apps.ps1`, Chrome 159 with the occlusion flags and `--force-renderer-accessibility`, Notepad, Paint, Calculator, Settings and Character Map. Posted clicks use `ChildWindowFromPointEx` and `WM_LBUTTONDOWN`/`WM_LBUTTONUP` with client coordinates. UIA actions use the managed UIA client in `uia.ps1`, started on the hidden desktop. Calculator and Settings ran in the first run only.
+
+### Results
+
+| Check | WinForms | WPF | Chrome | Packaged XAML (Notepad, Paint) | UWP (Calculator, Settings) |
+| --- | --- | --- | --- | --- | --- |
+| Window on the hidden desktop | Yes | Yes | Yes | Yes | No: the window opens on the human's desktop |
+| `PrintWindow` capture | Full | Frame only, content white | Full | Paint: frame only, content blank | n/a |
+| Posted click | No effect | No effect | Pass | Not tested | n/a |
+| UIA invoke | Fail: "Unsupported Pattern" | Pass | Pass | Not tested | n/a |
+| UIA set value | Fail: element not found | Pass | Pass | Not tested | n/a |
+
+- Keys: posted `WM_CHAR` text arrives. A posted ctrl+a does not: Notepad received "a" as text. Posted messages do not set the keyboard state, so modifier shortcuts fail.
+- Windows.Graphics.Capture through ffmpeg `gfxcapture`: not testable in this VM. ffmpeg fails with "Failed to create D3D11VA device" on the hidden desktop and on the human's desktop. To verify on a machine with a GPU.
+- `PrintWindow` time: 180 to 330 ms for most windows, 2151 ms for Paint.
+- Two desktops: each desktop lists only its own windows. Pass.
+- Human untouched: the cursor did not move. No window appeared on the human's desktop, except the UWP apps above and the spike's own console. Pass for non-UWP apps.
+- Cleanup: ending the owner process of each window ends all apps on the hidden desktops. Calculator and Settings stayed alive, because they ran on the human's desktop.
+- The WinForms UIA failures are hypothesis: a limit of the managed UIA client with the MSAA proxy. To verify with the native UIA COM client, `LegacyIAccessible.DoDefaultAction` and `BM_CLICK`.
+
+### Ruling
+
+The hidden desktop cannot drive every app. UWP apps leave it. DirectX-rendered content (WPF, WinUI) captures blank with `PrintWindow`. Posted mouse input works only for Chrome, and posted keys carry no modifiers. UIA is the reliable input path for WPF and Chrome. A hidden-desktop screen fits Win32, WinForms and Chromium/Electron apps, with UIA for input. "Any app" needs a full separate session, for example Windows Sandbox or a VM.
