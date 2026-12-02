@@ -119,10 +119,11 @@ func Create(c *Ctx, opts CreateOptions) (*registry.Screen, error) {
 	candidates := rendererCandidates(cfg.Renderer)
 	for i, renderer := range candidates {
 		_ = os.Remove(registry.InnerPath(opts.Name))
-		if err := startCage(c, rec, exe, renderer, useSystemd); err != nil {
+		exited, err := startCage(c, rec, exe, renderer, useSystemd)
+		if err != nil {
 			return fail(err)
 		}
-		inner, err := waitInner(opts.Name, 5*time.Second)
+		inner, err := waitInner(opts.Name, cageStartTimeout, exited)
 		if err == nil {
 			rec.InnerDisplay, rec.InnerX11 = inner["WAYLAND_DISPLAY"], inner["DISPLAY"]
 			rec.CagePID = atoi(inner["CAGE_PID"])
@@ -235,9 +236,9 @@ func checkFree(c *Ctx, opts CreateOptions) error {
 // with an environment built rather than inherited: what wlroots reads must
 // be exactly what offstage decided, and nothing must point cage at the
 // human's compositor.
-func startCage(c *Ctx, rec *registry.Screen, exe, renderer string, useSystemd bool) error {
+func startCage(c *Ctx, rec *registry.Screen, exe, renderer string, useSystemd bool) (<-chan struct{}, error) {
 	if os.Getenv("XDG_RUNTIME_DIR") == "" {
-		return errf(CodeCageFailed, "run offstage from a session with XDG_RUNTIME_DIR set (the user's login session)", "XDG_RUNTIME_DIR is not set")
+		return nil, errf(CodeCageFailed, "run offstage from a session with XDG_RUNTIME_DIR set (the user's login session)", "XDG_RUNTIME_DIR is not set")
 	}
 	env := map[string]string{
 		"WLR_BACKENDS":         "headless",
@@ -281,10 +282,11 @@ func startCage(c *Ctx, rec *registry.Screen, exe, renderer string, useSystemd bo
 		defer f.Close()
 	}
 	if err := cmd.Start(); err != nil {
-		return errf(CodeCageFailed, "see "+CageLogPath(rec.Name), "starting cage: %v", err)
+		return nil, errf(CodeCageFailed, "see "+CageLogPath(rec.Name), "starting cage: %v", err)
 	}
-	go func() { _ = cmd.Wait() }()
-	return nil
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	return exited, nil
 }
 
 // readyScreen connects to the new cage, gives its output the asked size and
@@ -426,13 +428,24 @@ func freeWorkspace(used map[int]bool, min, max int) int {
 	return 0
 }
 
-// waitInner waits for _holder to publish cage's sockets.
-func waitInner(name string, timeout time.Duration) (map[string]string, error) {
+// cageStartTimeout bounds the wait for cage's socket. A cold GPU can hold
+// cage in EGL setup for several seconds, so the bound is wide; a cage that
+// dies ends the wait at once.
+const cageStartTimeout = 20 * time.Second
+
+// waitInner waits for _holder to publish cage's sockets. It stops early when
+// exited closes, that is when the cage process ends.
+func waitInner(name string, timeout time.Duration, exited <-chan struct{}) (map[string]string, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		m, err := registry.ReadInner(name)
 		if err == nil && m["WAYLAND_DISPLAY"] != "" {
 			return m, nil
+		}
+		select {
+		case <-exited:
+			return nil, errf(CodeCageFailed, "see "+CageLogPath(name), "cage exited before it published its socket")
+		default:
 		}
 		if time.Now().After(deadline) {
 			return nil, errf(CodeCageFailed, "see "+CageLogPath(name), "cage did not publish its socket within %s", timeout)
