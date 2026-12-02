@@ -26,12 +26,16 @@ var (
 	procSetWindowPos     = user32.NewProc("SetWindowPos")
 	procPostMessageW     = user32.NewProc("PostMessageW")
 	procSetForeground    = user32.NewProc("SetForegroundWindow")
-	procGetSystemMetrics = user32.NewProc("GetSystemMetrics")
+	procGetWindowLongPtr = user32.NewProc("GetWindowLongPtrW")
+	procSetWindowLongPtr = user32.NewProc("SetWindowLongPtrW")
 	procIsWindow         = user32.NewProc("IsWindow")
 	procIsWindowVisible  = user32.NewProc("IsWindowVisible")
 	procGetForeground    = user32.NewProc("GetForegroundWindow")
 	procGetClassNameW    = user32.NewProc("GetClassNameW")
 )
+
+// gwlExStyle is GWL_EXSTYLE (-20) as the uintptr that the call takes.
+const gwlExStyle = ^uintptr(19)
 
 const (
 	hwndBottom        = 1
@@ -39,7 +43,10 @@ const (
 	swpNoActivate     = 0x0010
 	swpNoOwnerZOrder  = 0x0200
 	wmClose           = 0x0010
-	smXVirtualScreen  = 76
+	swpNoMove         = 0x0002
+	swpFrameChanged   = 0x0020
+	wsExToolWindow    = 0x00000080
+	wsExAppWindow     = 0x00040000
 	swShowNoActivate  = 4
 	createNoWindow    = 0x08000000
 	createUnicodeEnv  = 0x00000400
@@ -172,14 +179,14 @@ func Restore(h uint64) bool {
 	return Foreground() == h
 }
 
-// Hide moves h left of every monitor, at the bottom of the z-order, without
-// activating it. WGC still captures it there.
-func Hide(h uint64) {
-	var r struct{ L, T, R, B int32 }
-	procGetWindowRect.Call(uintptr(h), uintptr(unsafe.Pointer(&r)))
-	left, _, _ := procGetSystemMetrics.Call(smXVirtualScreen)
-	x := int32(left) - (r.R - r.L) - 100
-	procSetWindowPos.Call(uintptr(h), hwndBottom, uintptr(x), uintptr(r.T), 0, 0, swpNoSize|swpNoActivate|swpNoOwnerZOrder)
+// Park puts h at the bottom of the z-order, behind the human's windows,
+// as a tool window without a taskbar button, and never activates it. It
+// stays on screen: an app whose window is off every monitor stops
+// painting, so its captures go stale (VM probe, 2026-12-02).
+func Park(h uint64) {
+	ex, _, _ := procGetWindowLongPtr.Call(uintptr(h), gwlExStyle)
+	procSetWindowLongPtr.Call(uintptr(h), gwlExStyle, (ex|wsExToolWindow)&^wsExAppWindow)
+	procSetWindowPos.Call(uintptr(h), hwndBottom, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate|swpNoOwnerZOrder|swpFrameChanged)
 }
 
 // Launch starts argv without activating its first window.
@@ -256,8 +263,8 @@ func ours(pid int, apps []registry.App, tree map[int]int) bool {
 
 // Claim adds to rec the windows that appeared after before and belong to
 // the launched app: windows of its process tree, of a packaged-app frame,
-// or of a process with the same image (a single-instance app). It hides
-// them and records the processes that started after the launch. It
+// or of a process with the same image (a single-instance app). It
+// parks them and records the processes that started after the launch. It
 // reports the claimed windows.
 func Claim(rec *registry.Screen, app registry.App, before map[uint64]bool, launched time.Time) []Window {
 	tree := parents()
@@ -277,9 +284,9 @@ func Claim(rec *registry.Screen, app registry.App, before map[uint64]bool, launc
 	return got
 }
 
-// adopt hides h, adds it to rec, and records its drawing process.
+// adopt parks h, adds it to rec, and records its drawing process.
 func adopt(rec *registry.Screen, h uintptr, since time.Time) Window {
-	Hide(uint64(h))
+	Park(uint64(h))
 	rec.Windows = append(rec.Windows, uint64(h))
 	pid, img := record(rec, h, since)
 	return Window{HWND: uint64(h), PID: pid, Title: text(h), Image: img}

@@ -1,5 +1,6 @@
 // Package winapps drives native Windows apps on the human's desktop for a
-// windows-apps screen. The apps run off screen. offstage-apps.exe, a helper
+// windows-apps screen. Their windows wait behind the human's windows.
+// offstage-apps.exe, a helper
 // next to offstage.exe, reads them through UI Automation, acts on them with
 // WS_EX_NOACTIVATE so that they never take the foreground, and captures
 // their windows with Windows.Graphics.Capture. See the spike M2 ruling in

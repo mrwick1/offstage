@@ -25,7 +25,7 @@ func noWindow() *syscall.SysProcAttr { return nil }
 func Visible() map[uint64]bool { return nil }
 func Foreground() uint64       { return 0 }
 func Restore(uint64) bool      { return false }
-func Hide(uint64)              {}
+func Park(uint64)              {}
 func Launch([]string, string, map[string]string) (registry.App, error) {
 	return registry.App{}, errWindows
 }

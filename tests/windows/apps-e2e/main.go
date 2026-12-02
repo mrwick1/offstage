@@ -1,7 +1,7 @@
 //go:build windows
 
 // apps-e2e drives Calculator and Notepad on a windows-apps screen through
-// offstage MCP. It checks that their windows stay off screen, that act
+// offstage MCP. It checks that their windows are parked as tool windows, that act
 // works without taking the foreground, and that screen_destroy closes them.
 // Run it in the interactive session, with offstage-apps.exe next to
 // offstage.exe.
@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,9 +29,8 @@ var (
 	user32     = syscall.NewLazyDLL("user32.dll")
 	getCursor  = user32.NewProc("GetCursorPos")
 	foreground = user32.NewProc("GetForegroundWindow")
-	windowRect = user32.NewProc("GetWindowRect")
+	getLong    = user32.NewProc("GetWindowLongPtrW")
 	isWindow   = user32.NewProc("IsWindow")
-	metrics    = user32.NewProc("GetSystemMetrics")
 )
 
 var cs *mcp.ClientSession
@@ -84,11 +84,10 @@ func cursor() string {
 	return fmt.Sprintf("%d,%d", p.X, p.Y)
 }
 
-func offscreen(h uint64) bool {
-	var r struct{ L, T, R, B int32 }
-	windowRect.Call(uintptr(h), uintptr(unsafe.Pointer(&r)))
-	left, _, _ := metrics.Call(76)
-	return r.R <= int32(left)
+// parked reports whether h is a tool window, as Park leaves it.
+func parked(h uint64) bool {
+	ex, _, _ := getLong.Call(uintptr(h), ^uintptr(19)) // GWL_EXSTYLE
+	return ex&0x80 != 0
 }
 
 func main() {
@@ -124,27 +123,32 @@ func main() {
 		}
 		for _, w := range r.Windows {
 			mine = append(mine, w.ID)
-			if !offscreen(w.ID) {
-				fail("window %#x of %v is on screen", w.ID, cmd)
+			if !parked(w.ID) {
+				fail("window %#x of %v is not parked", w.ID, cmd)
 			}
 		}
+		fmt.Println("foreground after launch is an app window:", slices.Contains(mine, fg()))
 	}
 
 	// Watch the foreground from here on: an act must never give it to an app window.
 	var mu sync.Mutex
 	stolen := map[uint64]int{}
 	acting := false
+	// Count moves of the foreground into an app window during act. Focus
+	// that a launch left on an app is the launch warning's case.
 	go func() {
+		prev := fg()
 		for {
 			h := fg()
 			mu.Lock()
-			if acting {
+			if acting && h != prev {
 				for _, w := range mine {
 					if w == h {
 						stolen[h]++
 					}
 				}
 			}
+			prev = h
 			mu.Unlock()
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -211,7 +215,7 @@ func main() {
 	}
 	mu.Lock()
 	for h, n := range stolen {
-		fail("window %#x had the foreground %d times during act", h, n)
+		fail("window %#x took the foreground %d times during act", h, n)
 	}
 	mu.Unlock()
 	if c := cursor(); c != cur {

@@ -18,12 +18,13 @@ import (
 )
 
 // launchNoteWindows is the warning that app_launch carries on Windows.
-const launchNoteWindows = " On Windows, launch into a windows-apps screen. Tell the human first: the new window can show and take the focus for a moment, before offstage moves it left of the monitors."
+const launchNoteWindows = " On Windows, launch into a windows-apps screen. Tell the human first: the new window can show and take the focus for a moment, before offstage puts it behind their windows."
 
 const windowsAppsNote = "tell the human before each app_launch: the window can show and take the focus for a moment. Use snapshot, find and act; coordinates are pixels of the newest window's capture. Call screen_destroy when done"
 
 // createApps records a windows-apps screen. It starts nothing: app_launch
-// starts the apps on the human's desktop and moves their windows off screen.
+// starts the apps on the human's desktop and puts their windows behind the
+// human's windows.
 func (s *Server) createApps(c *screen.Ctx, opts screen.CreateOptions) (*registry.Screen, error) {
 	release, err := screen.Reserve(c, &opts)
 	if err != nil {
@@ -33,13 +34,13 @@ func (s *Server) createApps(c *screen.Ctx, opts screen.CreateOptions) (*registry
 	rec := &registry.Screen{
 		Name: opts.Name, CreatedAt: time.Now(), State: "ready", Version: screen.RecordVersion,
 		Kind: screen.KindApps, Owner: opts.Owner, Width: opts.Width, Height: opts.Height,
-		MirrorNote: "a windows-apps screen has no mirror: its windows wait left of the human's monitors",
+		MirrorNote: "a windows-apps screen has no mirror: its windows wait behind the human's windows",
 	}
 	return rec, registry.Save(rec)
 }
 
 // appsLaunch starts an app without activating it, claims the windows that
-// it opens, and moves them off screen.
+// it opens, and puts them behind the human's windows.
 func (s *Server) appsLaunch(rec *registry.Screen, in launchIn) (*mcp.CallToolResult, error) {
 	if in.Debug || in.Workspace != 0 {
 		return nil, fmt.Errorf("debug and workspace do not apply to a windows-apps screen")

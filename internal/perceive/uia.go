@@ -12,7 +12,8 @@ import (
 
 // uiaSource reads the windows of a windows-apps screen through UI
 // Automation. Its coordinates are pixels of each window's capture, and its
-// actions use UIA patterns, never the pointer: the windows are off screen.
+// actions use UIA patterns, never the pointer: the windows wait behind the
+// human's windows.
 type uiaSource struct{ hwnds []uint64 }
 
 // actor is a Source that runs every op itself instead of pointer input.

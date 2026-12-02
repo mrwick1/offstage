@@ -339,7 +339,7 @@ type createIn struct {
 	Name   string `json:"name,omitempty" jsonschema:"optional screen name matching [a-z0-9-]{1,32}; the configured prefix is added; use the returned screen name in later calls"`
 	Size   string `json:"size,omitempty" jsonschema:"WxH in pixels, default 1280x800 (configurable); keep every side at or below 2000"`
 	Mirror *bool  `json:"mirror,omitempty" jsonschema:"open a mirror window on one of the human's workspaces so they can watch. On Linux, leave it out to follow the human's configuration. On Windows, the mirror opens only when requested. Pass true when they asked to see the work or when showing it is the point, false for a screen they have no reason to watch"`
-	Kind   string `json:"kind,omitempty" jsonschema:"cage: native apps and visible Bare on Linux. windows-chrome: headed Chrome on a private Windows desktop. windows-apps: native apps on the Windows desktop, moved off screen"`
+	Kind   string `json:"kind,omitempty" jsonschema:"cage: native apps and visible Bare on Linux. windows-chrome: headed Chrome on a private Windows desktop. windows-apps: native apps on the Windows desktop, kept behind the human's windows"`
 }
 
 type mirrorIn struct {
