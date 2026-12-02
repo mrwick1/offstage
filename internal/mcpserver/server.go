@@ -335,20 +335,20 @@ func (s *Server) afterAction(rec *registry.Screen, cl screen.Surface, want bool,
 // --- tool inputs ------------------------------------------------------------
 
 type createIn struct {
-	TaskID string `json:"task_id,omitempty" jsonschema:"optional Linux task owner; task_close also closes this screen"`
-	Name   string `json:"name,omitempty" jsonschema:"optional screen name matching [a-z0-9-]{1,32}; the configured prefix is added; use the returned screen name in later calls"`
-	Size   string `json:"size,omitempty" jsonschema:"WxH in pixels, default 1280x800 (configurable); keep every side at or below 2000"`
-	Mirror *bool  `json:"mirror,omitempty" jsonschema:"open a mirror window on one of the human's workspaces so they can watch. On Linux, leave it out to follow the human's configuration. On Windows, the mirror opens only when requested. Pass true when they asked to see the work or when showing it is the point, false for a screen they have no reason to watch"`
-	Kind   string `json:"kind,omitempty" jsonschema:"cage: native apps and visible Bare on Linux. windows-chrome: headed Chrome on a private Windows desktop. windows-apps: native apps on the Windows desktop, kept behind the human's windows"`
+	TaskID string `json:"task_id,omitempty" jsonschema:"Linux task owner"`
+	Name   string `json:"name,omitempty" jsonschema:"optional [a-z0-9-]{1,32}"`
+	Size   string `json:"size,omitempty" jsonschema:"WxH, default 1280x800; each side at most 2000"`
+	Mirror *bool  `json:"mirror,omitempty" jsonschema:"open a mirror window for the human. Linux: omit to follow their configuration. Windows: opens only when true. True when they asked to watch, false otherwise"`
+	Kind   string `json:"kind,omitempty" jsonschema:"cage: native apps and visible Bare (Linux). windows-chrome: headed Chrome on a private Windows desktop. windows-apps: native apps on the Windows desktop, behind the human's windows"`
 }
 
 type mirrorIn struct {
-	Screen string `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
+	Screen string `json:"screen,omitempty" jsonschema:"optional with one screen"`
 	Open   *bool  `json:"open,omitempty" jsonschema:"true opens the mirror window (default), false closes it"`
 }
 
 type screenIn struct {
-	Screen string `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
+	Screen string `json:"screen,omitempty" jsonschema:"optional with one screen"`
 }
 
 type listIn struct {
@@ -356,105 +356,105 @@ type listIn struct {
 }
 
 type launchIn struct {
-	Screen       string            `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
-	Command      []string          `json:"command" jsonschema:"argv of a native application, e.g. [\"foot\"]; use browser_open for web pages"`
+	Screen       string            `json:"screen,omitempty" jsonschema:"optional with one screen"`
+	Command      []string          `json:"command" jsonschema:"argv, e.g. [\"foot\"]; web pages: browser_open"`
 	Cwd          string            `json:"cwd,omitempty" jsonschema:"working directory"`
 	Env          map[string]string `json:"env,omitempty" jsonschema:"extra environment variables"`
-	WaitWindowMs *int              `json:"wait_window_ms,omitempty" jsonschema:"wait up to this long for a new window (default 10000, 0 = return immediately)"`
-	Debug        bool              `json:"debug,omitempty" jsonschema:"Electron app: open the DevTools port that snapshot, act and find read"`
-	Workspace    int               `json:"workspace,omitempty" jsonschema:"desktop only: workspace to launch on, without switching to it (default: the active workspace)"`
+	WaitWindowMs *int              `json:"wait_window_ms,omitempty" jsonschema:"ms to wait for a window (default 10000, 0 = none)"`
+	Debug        bool              `json:"debug,omitempty" jsonschema:"Electron: open the DevTools port snapshot, act and find read"`
+	Workspace    int               `json:"workspace,omitempty" jsonschema:"desktop: workspace to launch on, no switch (default active)"`
 }
 
 type closeIn struct {
-	Screen   string `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
+	Screen   string `json:"screen,omitempty" jsonschema:"optional with one screen"`
 	Toplevel uint32 `json:"toplevel" jsonschema:"window id from the windows tool"`
 }
 
 type shotIn struct {
-	Screen   string       `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
-	Scale    float64      `json:"scale,omitempty" jsonschema:"0.25 to 1 (default 1); the reply states the scale actually used"`
-	Region   *screen.Rect `json:"region,omitempty" jsonschema:"capture only this rectangle, in screen pixels"`
+	Screen   string       `json:"screen,omitempty" jsonschema:"optional with one screen"`
+	Scale    float64      `json:"scale,omitempty" jsonschema:"0.25 to 1 (default 1); the reply gives the scale used"`
+	Region   *screen.Rect `json:"region,omitempty" jsonschema:"rectangle in screen pixels"`
 	Format   string       `json:"format,omitempty" jsonschema:"png (default) or jpeg"`
 	Cursor   *bool        `json:"cursor,omitempty" jsonschema:"draw the pointer (default true)"`
-	SettleMs int          `json:"settle_ms,omitempty" jsonschema:"wait this long before capturing, for a toast or an animation to settle (default 0)"`
-	Window   string       `json:"window,omitempty" jsonschema:"screen desktop: capture this window (address from desktop_windows), on any workspace. windows-apps screen: a window id from windows (default the newest)"`
-	Path     string       `json:"path,omitempty" jsonschema:"write the image to this file and return the path as text, with no inline image; auto picks <cache dir>/offstage/shots/<screen>-<time>.png"`
+	SettleMs int          `json:"settle_ms,omitempty" jsonschema:"ms to wait before capturing (default 0)"`
+	Window   string       `json:"window,omitempty" jsonschema:"screen desktop: window address from desktop_windows. windows-apps: window id from windows (default newest)"`
+	Path     string       `json:"path,omitempty" jsonschema:"file to write, no inline image; auto picks a cache path"`
 }
 
 type clickIn struct {
-	Ack             string   `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
-	Screen          string   `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
-	Window          string   `json:"window,omitempty" jsonschema:"screen desktop only: the window meant (address from desktop_windows); refused when it is on a hidden workspace. x and y stay global logical pixels"`
+	Ack             string   `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Screen          string   `json:"screen,omitempty" jsonschema:"optional with one screen"`
+	Window          string   `json:"window,omitempty" jsonschema:"desktop window address; x,y stay global"`
 	X               int      `json:"x" jsonschema:"screen pixel x"`
 	Y               int      `json:"y" jsonschema:"screen pixel y"`
 	Button          string   `json:"button,omitempty" jsonschema:"left (default), right or middle"`
-	Count           int      `json:"count,omitempty" jsonschema:"1 (default), 2 for a double click, 3 for a triple click"`
-	Modifiers       []string `json:"modifiers,omitempty" jsonschema:"modifiers held during the click: ctrl, shift, alt, super"`
-	ScreenshotAfter bool     `json:"screenshot_after,omitempty" jsonschema:"return a screenshot after the action (default false)"`
-	SettleMs        int      `json:"settle_ms,omitempty" jsonschema:"delay before that screenshot, default 150"`
-	Verify          *bool    `json:"verify,omitempty" jsonschema:"judge the action by diffing the screen before and after it, see the tool description"`
+	Count           int      `json:"count,omitempty" jsonschema:"1 (default), 2 double, 3 triple"`
+	Modifiers       []string `json:"modifiers,omitempty" jsonschema:"held modifiers: ctrl, shift, alt, super"`
+	ScreenshotAfter bool     `json:"screenshot_after,omitempty" jsonschema:"screenshot after the action"`
+	SettleMs        int      `json:"settle_ms,omitempty" jsonschema:"ms before that screenshot, default 150"`
+	Verify          *bool    `json:"verify,omitempty" jsonschema:"see act"`
 }
 
 type moveIn struct {
-	Ack    string `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
-	Screen string `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
-	Window string `json:"window,omitempty" jsonschema:"screen desktop only: the window meant (address from desktop_windows); refused when it is on a hidden workspace. x and y stay global logical pixels"`
+	Ack    string `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Screen string `json:"screen,omitempty" jsonschema:"optional with one screen"`
+	Window string `json:"window,omitempty" jsonschema:"desktop window address; x,y stay global"`
 	X      int    `json:"x" jsonschema:"screen pixel x"`
 	Y      int    `json:"y" jsonschema:"screen pixel y"`
-	Verify *bool  `json:"verify,omitempty" jsonschema:"judge the action by diffing the screen before and after it, see the tool description"`
+	Verify *bool  `json:"verify,omitempty" jsonschema:"see act"`
 }
 
 type scrollIn struct {
-	Ack             string `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
-	Screen          string `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
-	Window          string `json:"window,omitempty" jsonschema:"screen desktop only: the window meant (address from desktop_windows); refused when it is on a hidden workspace. x and y stay global logical pixels"`
+	Ack             string `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Screen          string `json:"screen,omitempty" jsonschema:"optional with one screen"`
+	Window          string `json:"window,omitempty" jsonschema:"desktop window address; x,y stay global"`
 	X               int    `json:"x" jsonschema:"screen pixel x"`
 	Y               int    `json:"y" jsonschema:"screen pixel y"`
 	Direction       string `json:"direction" jsonschema:"up, down, left or right"`
 	Amount          int    `json:"amount,omitempty" jsonschema:"wheel clicks, default 3"`
-	ScreenshotAfter bool   `json:"screenshot_after,omitempty" jsonschema:"return a screenshot after the action (default false)"`
-	SettleMs        int    `json:"settle_ms,omitempty" jsonschema:"delay before that screenshot, default 150"`
-	Verify          *bool  `json:"verify,omitempty" jsonschema:"judge the action by diffing the screen before and after it, see the tool description"`
+	ScreenshotAfter bool   `json:"screenshot_after,omitempty" jsonschema:"screenshot after the action"`
+	SettleMs        int    `json:"settle_ms,omitempty" jsonschema:"ms before that screenshot, default 150"`
+	Verify          *bool  `json:"verify,omitempty" jsonschema:"see act"`
 }
 
 type dragIn struct {
-	Ack             string `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
-	Screen          string `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
-	Window          string `json:"window,omitempty" jsonschema:"screen desktop only: the window meant (address from desktop_windows); refused when it is on a hidden workspace. x and y stay global logical pixels"`
+	Ack             string `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Screen          string `json:"screen,omitempty" jsonschema:"optional with one screen"`
+	Window          string `json:"window,omitempty" jsonschema:"desktop window address; x,y stay global"`
 	X1              int    `json:"x1"`
 	Y1              int    `json:"y1"`
 	X2              int    `json:"x2"`
 	Y2              int    `json:"y2"`
-	DurationMs      int    `json:"duration_ms,omitempty" jsonschema:"time between press and release, default 250"`
-	ScreenshotAfter bool   `json:"screenshot_after,omitempty" jsonschema:"return a screenshot after the action (default false)"`
-	SettleMs        int    `json:"settle_ms,omitempty" jsonschema:"delay before that screenshot, default 150"`
-	Verify          *bool  `json:"verify,omitempty" jsonschema:"judge the action by diffing the screen before and after it, see the tool description"`
+	DurationMs      int    `json:"duration_ms,omitempty" jsonschema:"ms between press and release, default 250"`
+	ScreenshotAfter bool   `json:"screenshot_after,omitempty" jsonschema:"screenshot after the action"`
+	SettleMs        int    `json:"settle_ms,omitempty" jsonschema:"ms before that screenshot, default 150"`
+	Verify          *bool  `json:"verify,omitempty" jsonschema:"see act"`
 }
 
 type typeIn struct {
-	Ack             string `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
-	Screen          string `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
+	Ack             string `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Screen          string `json:"screen,omitempty" jsonschema:"optional with one screen"`
 	Text            string `json:"text" jsonschema:"Unicode text to type; \\n presses Return, \\t presses Tab"`
-	ScreenshotAfter bool   `json:"screenshot_after,omitempty" jsonschema:"return a screenshot after the action (default false)"`
-	SettleMs        int    `json:"settle_ms,omitempty" jsonschema:"delay before that screenshot, default 150"`
-	Verify          *bool  `json:"verify,omitempty" jsonschema:"judge the action by diffing the screen before and after it, see the tool description"`
+	ScreenshotAfter bool   `json:"screenshot_after,omitempty" jsonschema:"screenshot after the action"`
+	SettleMs        int    `json:"settle_ms,omitempty" jsonschema:"ms before that screenshot, default 150"`
+	Verify          *bool  `json:"verify,omitempty" jsonschema:"see act"`
 }
 
 type keyIn struct {
-	Ack             string   `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
-	Screen          string   `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
-	Keys            []string `json:"keys" jsonschema:"combinations pressed in order, xkb keysym names, e.g. [\"ctrl+l\", \"Return\", \"alt+F4\"]"`
-	ScreenshotAfter bool     `json:"screenshot_after,omitempty" jsonschema:"return a screenshot after the action (default false)"`
-	SettleMs        int      `json:"settle_ms,omitempty" jsonschema:"delay before that screenshot, default 150"`
-	Verify          *bool    `json:"verify,omitempty" jsonschema:"judge the action by diffing the screen before and after it, see the tool description"`
+	Ack             string   `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Screen          string   `json:"screen,omitempty" jsonschema:"optional with one screen"`
+	Keys            []string `json:"keys" jsonschema:"xkb keysym combinations in order, e.g. [\"ctrl+l\",\"Return\"]"`
+	ScreenshotAfter bool     `json:"screenshot_after,omitempty" jsonschema:"screenshot after the action"`
+	SettleMs        int      `json:"settle_ms,omitempty" jsonschema:"ms before that screenshot, default 150"`
+	Verify          *bool    `json:"verify,omitempty" jsonschema:"see act"`
 }
 
 type waitIn struct {
-	Screen    string `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
+	Screen    string `json:"screen,omitempty" jsonschema:"optional with one screen"`
 	Ms        int    `json:"ms,omitempty" jsonschema:"plain delay in milliseconds"`
-	StableMs  int    `json:"stable_ms,omitempty" jsonschema:"return once the image has not changed for this long"`
-	Title     string `json:"title,omitempty" jsonschema:"return once a window title matches this regular expression"`
-	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"give up after this long, default 5000"`
+	StableMs  int    `json:"stable_ms,omitempty" jsonschema:"return once the image is unchanged for this many ms"`
+	Title     string `json:"title,omitempty" jsonschema:"return once a window title matches this regex"`
+	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"ms; default 5000"`
 }
 
 type batchAction struct {
@@ -477,12 +477,12 @@ type batchAction struct {
 }
 
 type batchIn struct {
-	Ack             string        `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
-	Screen          string        `json:"screen,omitempty" jsonschema:"screen name; optional when the session owns exactly one screen"`
+	Ack             string        `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Screen          string        `json:"screen,omitempty" jsonschema:"optional with one screen"`
 	Actions         []batchAction `json:"actions" jsonschema:"actions executed in order; stops at the first error"`
-	ScreenshotAfter bool          `json:"screenshot_after,omitempty" jsonschema:"return a screenshot after the last action"`
-	SettleMs        int           `json:"settle_ms,omitempty" jsonschema:"delay before that screenshot, default 150"`
-	Verify          *bool         `json:"verify,omitempty" jsonschema:"judge the action by diffing the screen before and after it, see the tool description"`
+	ScreenshotAfter bool          `json:"screenshot_after,omitempty" jsonschema:"screenshot after the last action"`
+	SettleMs        int           `json:"settle_ms,omitempty" jsonschema:"ms before that screenshot, default 150"`
+	Verify          *bool         `json:"verify,omitempty" jsonschema:"see act"`
 }
 
 type batchResult struct {
@@ -592,27 +592,27 @@ func addContext[In any](srv *mcp.Server, name, desc string, h func(context.Conte
 }
 
 func (s *Server) register(srv *mcp.Server) {
-	tool(s, srv, "setup", "Install what offstage needs on this machine (cage, ffmpeg, wl-clipboard, and tesseract with its English data for the OCR snapshot) through the package manager. A password dialog opens on the human's screen: tell the human before calling it. Use it when screen_create fails with cage_missing, or when recording, the clipboard or the OCR snapshot fails because ffmpeg, wl-clipboard or tesseract is missing, then retry.", s.setup)
-	tool(s, srv, "screen_create", "Create a screen for yourself. Use kind=cage on Linux or kind=windows-chrome for headed Chrome on a private Windows desktop. Returns its name; use it in every other tool. Destroy it when done. Use browser_open without screen for headless Bare browsing. The reply carries mirror_note when there is no mirror window for the human, and why.", s.screenCreate)
+	tool(s, srv, "setup", "Install cage, ffmpeg, wl-clipboard and tesseract through the package manager. A password dialog opens on the human's screen: tell the human first. Use it when screen_create fails with cage_missing, or when recording, the clipboard or the OCR snapshot fails for a missing tool; then retry.", s.setup)
+	tool(s, srv, "screen_create", "Create your own screen; pass its returned name to other tools; destroy it when done. Headless Bare needs none. mirror_note says why the human has no mirror window.", s.screenCreate)
 	tool(s, srv, "screen_destroy", "Close a screen you created: its applications, its mirror window and its compositor.", s.screenDestroy)
 	tool(s, srv, "chrome_navigate", "Open a URL in the page on a Windows headed Chrome screen.", s.chromeNavigate)
 	tool(s, srv, "screen_list", "List your screens (or every session's with all=true).", s.screenList)
-	tool(s, srv, "mirror", "Open (open=true, default) or close (open=false) the human's mirror window for a screen, without touching the screen. Use it when the human asks to watch, or to stop showing a screen.", s.mirror)
-	launchDesc := "Run a graphical application inside a screen. Returns its pid and, once it appears, its window."
+	tool(s, srv, "mirror", "Open (default) or close (open=false) the human's mirror window for a screen. Use it when the human asks to watch or to stop.", s.mirror)
+	launchDesc := "Run a graphical app inside a screen. Returns its pid and, once it appears, its window."
 	if goos == "windows" {
 		launchDesc += launchNoteWindows
 	}
 	tool(s, srv, "app_launch", launchDesc, s.appLaunch)
-	tool(s, srv, "app_close", "Ask a window of the screen to close gracefully. Window ids change when a window remaps, so take the id from windows rather than from an older reply.", s.appClose)
+	tool(s, srv, "app_close", "Ask a window to close gracefully. Take the id from windows; ids change when a window remaps.", s.appClose)
 	tool(s, srv, "windows", "List the windows of a screen with their ids, titles and app ids.", s.windows)
-	tool(s, srv, "screenshot", "Capture the screen. Returns the image plus its geometry, or with path writes the image to that file and returns the path as text (path auto picks one in the cache dir), which keeps the image out of your context; coordinates for other tools are screen pixels. With screen desktop: the human's output, or with window one of the human's windows on any workspace, without switching it; the geometry adds origin and logical_per_pixel, which map image pixels to the global logical coordinates of the desktop tools.", s.screenshot)
-	tool(s, srv, "click", "Click at screen coordinates (left by default; count=2 for a double click). Verify: "+verifyDoc, s.click)
+	tool(s, srv, "screenshot", "Capture the screen: image plus geometry, or with path the file path as text. Coordinates for other tools are screen pixels. With screen desktop: the human's output, or one of the human's windows on any workspace (window), without switching; the geometry adds origin and logical_per_pixel, mapping image pixels to global logical coordinates.", s.screenshot)
+	tool(s, srv, "click", "Click at screen coordinates. Verify: "+verifyDoc, s.click)
 	tool(s, srv, "double_click", "Double-click at screen coordinates with the left button. Verify: "+verifyDoc, s.doubleClick)
 	tool(s, srv, "move", "Move the pointer to screen coordinates without clicking (hover). Verify: "+verifyDoc, s.move)
 	tool(s, srv, "scroll", "Scroll the mouse wheel at screen coordinates. Verify: "+verifyDoc, s.scroll)
-	tool(s, srv, "drag", "Press the left button at (x1,y1), move to (x2,y2) and release. Verify: "+verifyDoc, s.drag)
-	tool(s, srv, "type", "Type Unicode text with the virtual keyboard (accents and emoji included). Verify: "+verifyDoc, s.typeText)
-	tool(s, srv, "key", "Press key combinations such as ctrl+l, Return, alt+F4, ctrl+shift+t. Verify: "+verifyDoc, s.key)
+	tool(s, srv, "drag", "Drag from (x1,y1) to (x2,y2) with the left button. Verify: "+verifyDoc, s.drag)
+	tool(s, srv, "type", "Type Unicode text (accents and emoji included). Verify: "+verifyDoc, s.typeText)
+	tool(s, srv, "key", "Press key combinations such as ctrl+l, Return, alt+F4. Verify: "+verifyDoc, s.key)
 	tool(s, srv, "wait", "Wait for a delay, for the image to stop changing (stable_ms) or for a window title (regexp).", s.wait)
 	tool(s, srv, "batch", "Run several actions in one call; stops at the first error. Verify: "+verifyDoc, s.batch)
 	s.registerFork(srv)

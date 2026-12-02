@@ -14,12 +14,12 @@ import (
 )
 
 type recordIn struct {
-	Target string `json:"target,omitempty" jsonschema:"a screen name, or \"desktop\" for the human's own screen; optional when the session owns exactly one screen"`
+	Target string `json:"target,omitempty" jsonschema:"screen name or \"desktop\"; optional with one screen"`
 }
 
 type recordStartIn struct {
-	Target string `json:"target,omitempty" jsonschema:"a screen name, or \"desktop\" for the human's own screen; optional when the session owns exactly one screen"`
-	Crop   string `json:"crop,omitempty" jsonschema:"viewport records only the page of the screen's browser, without tabs and address bar; none records the whole screen; default: record.crop in the config (viewport)"`
+	Target string `json:"target,omitempty" jsonschema:"screen name or \"desktop\"; optional with one screen"`
+	Crop   string `json:"crop,omitempty" jsonschema:"viewport: only the browser page; none: the whole screen; default record.crop in config (viewport)"`
 }
 
 // executable is the binary that runs the recorder; a test replaces it,
@@ -28,7 +28,7 @@ var executable = os.Executable
 
 // registerFork adds the tools of the mrwick1 fork.
 func (s *Server) registerFork(srv *mcp.Server) {
-	tool(s, srv, "record_start", "Start recording a screen (or the human's desktop with target=\"desktop\") to an MP4 file. Use crop none for a visible Bare screen. Native apps launched with debug=true support viewport cropping. It stops by itself after the configured maximum (30 min by default), when the screen closes, or with record_stop. Desktop recording is refused while the human's session is locked.", s.recordStart)
+	tool(s, srv, "record_start", "Record a screen (or the human's desktop, target=\"desktop\") to MP4. Use crop none for a visible Bare screen; viewport needs a native app with debug=true. Stops at the configured maximum (default 30 min), on screen close, or with record_stop. Refused for the desktop while the session is locked.", s.recordStart)
 	tool(s, srv, "record_stop", "Stop a recording and return the path of the MP4 file.", s.recordStop)
 	s.registerClip(srv)
 	s.registerDesktop(srv)

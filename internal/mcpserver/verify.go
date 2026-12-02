@@ -20,7 +20,9 @@ import (
 // verifySettle is the delay between an action and the frame that judges it.
 var verifySettle = 100 * time.Millisecond
 
-const verifyDoc = "judge the action by diffing the screen before and after it (default on; set the verify key of config.toml to change the default). The result gains a verify line: CONFIRMED, PARTIAL, NO_OP or DIVERGED, with the change ratio and bounding box, and a sense object. A heuristic: animated pages can give a false CONFIRMED"
+const verifyDoc = "see act."
+
+const verifyFull = "diff the screen before and after the action (default on; the verify key of config.toml sets the default). The result gains a verify line: CONFIRMED, PARTIAL, NO_OP or DIVERGED, with change ratio, bounding box and a sense object. Heuristic: animated pages can give a false CONFIRMED. The verify argument overrides the default."
 
 // frameSource is what a verification reads from a screen. *wl.Client satisfies
 // it. A source also lists its windows, by Toplevels (agent screen) or by

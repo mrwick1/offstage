@@ -12,12 +12,12 @@ import (
 )
 
 type desktopIn struct {
-	Ack       string   `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
-	Address   string   `json:"address,omitempty" jsonschema:"window address from desktop_windows, e.g. 0x55ebac116320"`
-	Workspace int      `json:"workspace,omitempty" jsonschema:"target workspace (desktop_move, desktop_workspace)"`
-	Text      string   `json:"text,omitempty" jsonschema:"text to type (desktop_type); US layout characters only"`
-	Keys      []string `json:"keys,omitempty" jsonschema:"combinations such as [\"ctrl+l\", \"Return\"] (desktop_key)"`
-	Verify    *bool    `json:"verify,omitempty" jsonschema:"desktop_type and desktop_key: judge the action by diffing the window before and after it, see the tool description"`
+	Ack       string   `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Address   string   `json:"address,omitempty" jsonschema:"window address from desktop_windows"`
+	Workspace int      `json:"workspace,omitempty" jsonschema:"workspace (desktop_move, desktop_workspace)"`
+	Text      string   `json:"text,omitempty" jsonschema:"desktop_type text"`
+	Keys      []string `json:"keys,omitempty" jsonschema:"desktop_key combinations, e.g. [\"ctrl+l\"]"`
+	Verify    *bool    `json:"verify,omitempty" jsonschema:"see act"`
 }
 
 // registerDesktop adds the tools that act on the human's own windows.
@@ -25,9 +25,9 @@ func (s *Server) registerDesktop(srv *mcp.Server) {
 	tool(s, srv, "desktop_windows", "List the human's own windows (address, class, title, workspace). Use an agent screen for your own apps; these are the human's.", s.desktopWindows)
 	tool(s, srv, "desktop_focus", "Give keyboard focus to one of the human's windows. This moves the human's focus: only when the task needs it.", s.desktopFocus)
 	tool(s, srv, "desktop_move", "Move one of the human's windows to a workspace, without following it.", s.desktopMove)
-	tool(s, srv, "desktop_type", "Type text into one of the human's windows without focusing it. Each key briefly takes the human's keyboard focus and gives it back. US layout characters only. Verify: "+verifyDoc+" (the diff is of that window)", s.desktopType)
+	tool(s, srv, "desktop_type", "Type into one of the human's windows without focusing it; each key briefly takes the human's focus and returns it. US layout only. Verify: "+verifyDoc+" (diffs that window)", s.desktopType)
 	tool(s, srv, "desktop_workspace", "Switch the human's visible workspace. This is the only tool that changes the human's view: only when the human asks for it.", s.desktopWorkspace)
-	tool(s, srv, "desktop_key", "Press key combinations in one of the human's windows without focusing it (same focus blip as desktop_type). Verify: "+verifyDoc+" (the diff is of that window)", s.desktopKey)
+	tool(s, srv, "desktop_key", "Press key combinations in one of the human's windows without focusing it (same focus blip as desktop_type). Verify: "+verifyDoc+" (diffs that window)", s.desktopKey)
 }
 
 // desktop acts on the instance that desktop.Instance names. The driver is
