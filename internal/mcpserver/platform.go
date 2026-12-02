@@ -24,12 +24,11 @@ var windowsTools = map[string]bool{
 }
 
 const windowsInstructions = `
-For headed Chrome on Windows, explicitly call screen_create with kind="windows-chrome" in the interactive Windows session. Installed Chrome is required for this mode. Use chrome_navigate, then snapshot, act, find, screenshot, or the coordinate input tools. Open the read-only mirror only when the human asks to watch. Call screen_destroy when done. Use browser_* for the bundled Bare browser.
+Headed Chrome on Windows: screen_create kind="windows-chrome" in the interactive session (needs installed Chrome), then chrome_navigate, snapshot, act, find, screenshot or the coordinate tools. Open the read-only mirror only when the human asks. Call screen_destroy when done.
 `
 
 // instructionsOffLinux replaces the instructions where there are only
 // headless screens.
 const instructionsOffLinux = `offstage ships Bare, its own headless browser. Chrome is not required.
-Use browser_open, browser_snapshot, browser_act and browser_find. Use browser_ensure_session and browser_save_state for login state, browser_run_steps or browser_run_suite for journeys, and browser_console, browser_network and browser_diagnose to inspect failures. Close each session with browser_close.
-The browser_* tools do not need screen_create. Native app and desktop tools are unavailable on this system.
+browser_* tools need no screen_create; close each session with browser_close. Native app and desktop tools are unavailable on this system.
 ` + bareLoop + reportNote
