@@ -33,7 +33,7 @@ func reportServer(t *testing.T, f *reportFakeBare) *Server {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("OFFSTAGE_BETA_KEY", "")
 	fb := mcp.NewServer(&mcp.Implementation{Name: "fake-bare"}, nil)
-	for _, name := range []string{"diagnose", "network", "console", "snapshot", "screenshot", "sessions"} {
+	for _, name := range []string{"diagnose", "network", "console", "snapshot", "screenshot", "sessions", "open", "act"} {
 		fb.AddTool(&mcp.Tool{Name: name, InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var args map[string]any
 			_ = json.Unmarshal(req.Params.Arguments, &args)
