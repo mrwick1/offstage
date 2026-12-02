@@ -114,6 +114,7 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 			return result, err
 		})
 	}
+	s.applyProfile(srv)
 	return nil
 }
 

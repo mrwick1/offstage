@@ -244,6 +244,13 @@ without restarting anything. A key offstage does not know, or a value out of
 range, makes it refuse the whole file rather than run on the defaults in
 silence.
 
+The tool profile is one top-level key. Write it before the first `[table]`:
+`tools = "core"` hides the low-level tools (`click`, `double_click`, `move`,
+`type`, `key`, `scroll`, `drag`, `batch`, `mirror` and the Bare `browser_eval`,
+`browser_route`, `browser_emulate`, `browser_storage`, `browser_downloads`,
+`browser_notifications`, `browser_links`) to save tokens. The default is
+`"all"`. `OFFSTAGE_TOOLS=core` wins over the file.
+
 ```toml
 [screen]
 width = 1280          # a new screen is this wide, and so is every screenshot of it
