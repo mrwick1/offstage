@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -142,14 +143,9 @@ func StepLine(line string) string {
 		if i := quotedText.FindAllStringIndex(line, -1); len(i) > 0 {
 			last := i[len(i)-1]
 			n := len([]rune(line[last[0]+1 : last[1]-1]))
-			return line[:last[0]] + `"<` + itoa(n) + ` chars>"` + line[last[1]:]
+			return line[:last[0]] + `"<` + strconv.Itoa(n) + ` chars>"` + line[last[1]:]
 		}
 		return f[0]
 	}
 	return line
-}
-
-func itoa(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
 }

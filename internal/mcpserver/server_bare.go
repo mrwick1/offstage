@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/hexadecimil/offstage/internal/audit"
 	"github.com/hexadecimil/offstage/internal/bare"
 	"github.com/hexadecimil/offstage/internal/registry"
+	"github.com/hexadecimil/offstage/internal/report"
 	"github.com/hexadecimil/offstage/internal/screen"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -80,6 +82,7 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 				args = map[string]any{}
 			}
 			metadata := timelineMetadata(args)
+			journal := journalEntries(original, args)
 			start := time.Now()
 			result, err = s.callBare(ctx, original, args, hasWindow)
 			normalizeBareResult(original, result)
@@ -99,6 +102,7 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 			metadata = append(metadata, audit.WithDuration(time.Since(start)))
 			recordedEntry := audit.Record(copy.Name, struct{}{}, failed, metadata...)
 			entry = &recordedEntry
+			writeJournal(journal, failed, result, time.Since(start))
 			msg := ""
 			if failed != nil {
 				msg = logBlock(recordedEntry, err, result)
@@ -223,4 +227,97 @@ func textResultText(res *mcp.CallToolResult) string {
 		}
 	}
 	return ""
+}
+
+// journalEntries builds the journal lines of one Bare call from a copy of its
+// arguments. It keeps no typed text, eval code, URL query, cookie or secret:
+// only the arguments named here are read. A steps call gives one line per step.
+func journalEntries(tool string, args map[string]any) []report.JournalEntry {
+	str := func(k string) string { v, _ := args[k].(string); return v }
+	browser := str("session")
+	if browser == "" {
+		browser = "main"
+	}
+	e := report.JournalEntry{Browser: browser, Tool: tool, Op: str("op"), Key: str("key")}
+	if u := str("url"); u != "" && (tool == "open" || e.Op == "goto") {
+		e.URL = report.URLPath(u)
+	}
+	if v, ok := args["dy"].(float64); ok {
+		e.DY = v
+	}
+	if ref := str("ref"); ref != "" {
+		e.Loc = "ref=" + ref
+	} else if loc := str("loc"); loc != "" {
+		e.Loc = loc
+	} else if tool == "find" {
+		var parts []string
+		for _, k := range []string{"role", "name", "label", "text", "placeholder", "css"} {
+			if v := str(k); v != "" {
+				parts = append(parts, fmt.Sprintf("%s=%q", k, v))
+			}
+		}
+		e.Loc = strings.Join(parts, " ")
+	}
+	if e.Op == "type" || e.Op == "fill" {
+		e.TextLen = len([]rune(str("text")))
+	}
+	if code := str("js"); tool == "eval" && code != "" {
+		e.CodeLen, e.CodeHash = len([]rune(code)), report.CodeHash(code)
+	}
+	if ex := str("expect"); ex != "" {
+		var lines []string
+		for _, l := range strings.Split(ex, "\n") {
+			if l = report.StepLine(l); l != "" {
+				lines = append(lines, l)
+			}
+		}
+		e.Expect = strings.Join(lines, "; ")
+	}
+	if steps := str("steps"); steps != "" && (tool == "step" || tool == "run_steps") {
+		var out []report.JournalEntry
+		for _, l := range strings.Split(steps, "\n") {
+			l = report.StepLine(l)
+			if l == "" || strings.HasPrefix(l, "#") {
+				continue
+			}
+			se := report.JournalEntry{Browser: browser, Tool: tool, Op: strings.Fields(l)[0], Loc: l}
+			out = append(out, se)
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return []report.JournalEntry{e}
+}
+
+// writeJournal finishes the journal lines with the result and writes them.
+// A write error never fails the tool call.
+func writeJournal(entries []report.JournalEntry, failed error, result *mcp.CallToolResult, d time.Duration) {
+	status, page, failure := "ok", "", ""
+	if result != nil {
+		if sc, ok := result.StructuredContent.(map[string]any); ok {
+			page, _ = sc["page_status"].(string)
+			if f, ok := sc["failure"].(map[string]any); ok {
+				failure, _ = f["code"].(string)
+			}
+		}
+	}
+	if failed != nil {
+		status = "error"
+		var se *screen.Error
+		if errors.As(failed, &se) {
+			status = string(se.Code)
+		} else if failure != "" {
+			status = failure
+		}
+	}
+	id, client := audit.Session()
+	for _, e := range entries {
+		e.Session, e.Client = id, client
+		e.Status, e.PageStatus, e.Failure = status, page, failure
+		if len(entries) == 1 {
+			e.Ms = d.Milliseconds()
+		}
+		_ = report.LogJournal(e)
+	}
 }
