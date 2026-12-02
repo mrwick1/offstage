@@ -213,10 +213,14 @@ func isText(name string) bool {
 }
 
 // zipFiles writes the files in name order. Over the size limit it drops the
-// screenshot first, then the logs, the session trace and the block log.
+// Bare screenshot first, then the screenshot, the Bare network log, the logs,
+// the session trace and the block log. It writes manifest.json last, so the
+// manifest lists only the files that are in the zip.
 func zipFiles(files map[string][]byte) ([]byte, []string, error) {
-	for _, drop := range []string{"", "screenshot.png", "logs/", "session-trace.jsonl", "blocks.jsonl"} {
+	var dropped []string
+	for _, drop := range []string{"", "bare/screenshot.png", "screenshot.png", "bare/network.txt", "logs/", "session-trace.jsonl", "blocks.jsonl"} {
 		if drop != "" {
+			dropped = append(dropped, "dropped "+drop)
 			for name := range files {
 				if name == drop || (strings.HasSuffix(drop, "/") && strings.HasPrefix(name, drop)) {
 					delete(files, name)
@@ -224,6 +228,8 @@ func zipFiles(files map[string][]byte) ([]byte, []string, error) {
 			}
 			files["dropped.txt"] = append(files["dropped.txt"], []byte("dropped "+drop+" to fit the size limit\n")...)
 		}
+		delete(files, "manifest.json")
+		files["manifest.json"] = manifest(files, dropped)
 		names := make([]string, 0, len(files))
 		for n := range files {
 			names = append(names, n)
@@ -248,6 +254,31 @@ func zipFiles(files map[string][]byte) ([]byte, []string, error) {
 		}
 	}
 	return nil, nil, errors.New("the bundle is over 4 MB even without the screenshot, the logs, the session trace and the block log")
+}
+
+// manifest lists the files of a bundle with their source, and what is
+// missing: the notes of the caller and the files dropped for size.
+func manifest(files map[string][]byte, dropped []string) []byte {
+	src := map[string]string{}
+	for n := range files {
+		switch {
+		case strings.HasPrefix(n, "bare/"):
+			src[n] = "bare"
+		case n == "snapshot.txt" || n == "screenshot.png":
+			src[n] = "mcp"
+		default:
+			src[n] = "bundle"
+		}
+	}
+	missing := []string{}
+	for _, l := range strings.Split(string(files["notes.txt"]), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			missing = append(missing, l)
+		}
+	}
+	missing = append(missing, dropped...)
+	data, _ := json.MarshalIndent(map[string]any{"format": 1, "offstage": version.Version, "bare": "", "files": src, "missing": missing}, "", "  ")
+	return data
 }
 
 // Trace returns the action log lines of a screen, from the screen_create
