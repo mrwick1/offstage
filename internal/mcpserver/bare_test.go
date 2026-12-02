@@ -205,6 +205,27 @@ func TestBareBrowser(t *testing.T) {
 	if metas, _ = filepath.Glob(filepath.Join(report.QueueDir(), "*", "meta.json")); len(metas) != 1 {
 		t.Fatalf("automatic reports %v after argument errors, want 1", metas)
 	}
+	// An HTTP error status is the answer of the site under test: it files no report.
+	missing := httptest.NewServer(http.NotFoundHandler())
+	defer missing.Close()
+	for range autoStreak {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "browser_open", Arguments: map[string]any{"url": missing.URL, "session": "status"}})
+		if err != nil || !res.IsError || !strings.HasPrefix(text(res), "FAILED page: status 404") {
+			t.Fatalf("open of a missing page: %v %v", res, err)
+		}
+	}
+	call("browser_close", map[string]any{"session": "status"})
+	raw, err = os.ReadFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "offstage", "actions.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSpace(string(raw)), "\n"); !strings.Contains(lines[len(lines)-2], `"error":"page_status"`) {
+		t.Fatalf("audit entry %s, want error page_status", lines[len(lines)-2])
+	}
+	time.Sleep(500 * time.Millisecond) // an automatic report is filed in the background
+	if metas, _ = filepath.Glob(filepath.Join(report.QueueDir(), "*", "meta.json")); len(metas) != 1 {
+		t.Fatalf("automatic reports %v after HTTP error pages, want 1", metas)
+	}
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "screen_create", Arguments: map[string]any{"kind": "headless"}})
 	if err != nil || !res.IsError || !strings.Contains(text(res), "Bare") {
 		t.Fatalf("old headless API: %v %v", res, err)

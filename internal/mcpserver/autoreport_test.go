@@ -45,6 +45,9 @@ func TestAutoReportTriggers(t *testing.T) {
 		{"Bare argument refusals never file", []step{
 			{entry("browser_act", "", "error"), ""}, {entry("browser_act", "", "invalid_arguments"), ""}, {entry("browser_act", "", "error"), ""},
 		}},
+		{"HTTP error pages never file", []step{
+			{entry("browser_open", "", "page_status"), ""}, {entry("browser_open", "", "page_status"), ""}, {entry("browser_open", "", "page_status"), ""},
+		}},
 		{"three failures in a row file a doubt", []step{
 			{entry("find", "hc-a", "timeout"), ""}, {entry("find", "hc-a", "timeout"), ""}, {entry("find", "hc-a", "timeout"), "doubt"},
 		}},

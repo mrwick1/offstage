@@ -44,6 +44,8 @@ const (
 	CodeInternal        Code = "internal" // offstage itself failed, for example a panic in a tool
 	// CodeInvalidArgs: Bare refused the caller's arguments.
 	CodeInvalidArgs Code = "invalid_arguments"
+	// CodePageStatus: the page that Bare loaded answered with an HTTP error status.
+	CodePageStatus Code = "page_status"
 )
 
 // Error carries a code, a message and a hint for the caller.
