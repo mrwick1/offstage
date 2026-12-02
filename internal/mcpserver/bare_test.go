@@ -105,7 +105,7 @@ func TestBareBrowser(t *testing.T) {
 		t.Fatal("screenshot image missing")
 	}
 	for _, session := range []string{"one", "two"} {
-		closed := text(call("browser_close", map[string]any{"session": session}))
+		closed := text(call("browser_close", map[string]any{"session": session, "report": true}))
 		if !strings.Contains(closed, `"window":false`) {
 			t.Fatal("expected headless session: " + closed)
 		}
