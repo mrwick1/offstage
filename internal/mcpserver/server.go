@@ -483,6 +483,7 @@ type batchIn struct {
 	ScreenshotAfter bool          `json:"screenshot_after,omitempty" jsonschema:"screenshot after the last action"`
 	SettleMs        int           `json:"settle_ms,omitempty" jsonschema:"ms before that screenshot, default 150"`
 	Verify          *bool         `json:"verify,omitempty" jsonschema:"see act"`
+	Expect          string        `json:"expect,omitempty" jsonschema:"check lines run after the last action; see act"`
 }
 
 type batchResult struct {
@@ -1155,6 +1156,10 @@ func (s *Server) batch(in batchIn) (*mcp.CallToolResult, error) {
 	if err := s.guardBatch(in); err != nil {
 		return nil, err
 	}
+	lines, err := perceive.ParseExpect(in.Expect)
+	if err != nil {
+		return nil, err
+	}
 	rec, cl, err := s.resolve(in.Screen, true)
 	if err != nil {
 		return nil, err
@@ -1179,17 +1184,28 @@ func (s *Server) batch(in batchIn) (*mcp.CallToolResult, error) {
 		data, _ := json.MarshalIndent(results, "", "  ")
 		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, nil
 	}
+	var res *mcp.CallToolResult
 	if !in.ScreenshotAfter {
-		res := textResult(results)
+		res = textResult(results)
 		noteVerdict(res, v.finish(verifySettle))
-		return res, nil
+	} else {
+		if res, err = s.afterAction(rec, cl, true, in.SettleMs, v); err != nil {
+			return nil, err
+		}
+		data, _ := json.MarshalIndent(results, "", "  ")
+		res.Content = append(res.Content, &mcp.TextContent{Text: string(data)})
 	}
-	res, err := s.afterAction(rec, cl, true, in.SettleMs, v)
-	if err != nil {
-		return nil, err
+	if len(lines) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), perceiveTimeout)
+		defer cancel()
+		t := s.table(rec)
+		src, err := perceive.Choose(ctx, rec, cl, t.SourceName())
+		if err != nil {
+			return nil, fmt.Errorf("the actions ran, but expect cannot read the screen: %v", err)
+		}
+		defer src.Close()
+		applyExpect(ctx, res, src, t, lines)
 	}
-	data, _ := json.MarshalIndent(results, "", "  ")
-	res.Content = append(res.Content, &mcp.TextContent{Text: string(data)})
 	return res, nil
 }
 

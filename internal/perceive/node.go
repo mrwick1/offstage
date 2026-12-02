@@ -45,6 +45,7 @@ type Header struct {
 	Source    string
 	Nodes     int
 	Truncated bool
+	Extra     string // appended to the line, "" for none
 }
 
 var interactive = map[string]bool{
@@ -60,11 +61,14 @@ var interactive = map[string]bool{
 func Interactive(role string) bool { return interactive[role] }
 
 // Filter keeps the node rootKey and its descendants when rootKey is not
-// empty, then keeps only the interactive nodes in ModeInteractive.
+// empty, then keeps only the interactive nodes in ModeInteractive. ModeInteractive
+// also drops an AT-SPI or UIA node that only repeats its parent (see decorative).
 func Filter(nodes []Node, m Mode, rootKey string) []Node {
 	parent := make(map[string]string, len(nodes))
+	byKey := make(map[string]Node, len(nodes))
 	for _, n := range nodes {
 		parent[n.Key] = n.Parent
+		byKey[n.Key] = n
 	}
 	under := func(key string) bool {
 		// ponytail: the depth cap guards against a cycle in bad source data.
@@ -82,7 +86,7 @@ func Filter(nodes []Node, m Mode, rootKey string) []Node {
 		if rootKey != "" && !under(n.Key) {
 			continue
 		}
-		if m == ModeInteractive && !Interactive(n.Role) {
+		if m == ModeInteractive && (!Interactive(n.Role) || decorative(n, byKey)) {
 			continue
 		}
 		n.Depth = 0
@@ -98,12 +102,29 @@ func Filter(nodes []Node, m Mode, rootKey string) []Node {
 	return out
 }
 
+// decorative reports whether n adds nothing to its parent: an AT-SPI or UIA
+// button with no name, value, description or state that has the same box as
+// its parent. A GTK combo box has such a button inside. Only a button: an
+// unnamed text field can fill its parent too (the Thunar location bar), and
+// it is a real target. A box with no size is not compared: it only says
+// "not on screen".
+func decorative(n Node, byKey map[string]Node) bool {
+	if !(isATSPI(n) || strings.HasPrefix(n.Key, "uia:")) || n.Role != "button" || n.Name != "" || n.Value != "" || n.Desc != "" || len(n.States) > 0 || n.W <= 0 || n.H <= 0 {
+		return false
+	}
+	p, ok := byKey[n.Parent]
+	return ok && p.X == n.X && p.Y == n.Y && p.W == n.W && p.H == n.H
+}
+
 func isATSPI(n Node) bool { return strings.HasPrefix(n.Key, "atspi:") }
 
 // Render writes the header line, then one line per node.
 func Render(h Header, nodes []Node) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "source=%s nodes=%d truncated=%t", h.Source, h.Nodes, h.Truncated)
+	if h.Extra != "" {
+		b.WriteString(" " + h.Extra)
+	}
 	for _, n := range nodes {
 		b.WriteByte('\n')
 		if isATSPI(n) { // nested under its parent
