@@ -21,9 +21,9 @@ type taskLaunchIn struct {
 }
 
 func (s *Server) registerTasks(srv *mcp.Server) {
-	tool(s, srv, "task_create", "Create a task that owns server processes, screens and local artifacts. Linux only. Close it with task_close when done.", s.taskCreate)
+	tool(s, srv, "task_create", "Create a task that owns server processes, screens and local artifacts (Linux only). Close it with task_close.", s.taskCreate)
 	tool(s, srv, "task_inspect", "Inspect an owned task, its resources, exit results and artifact paths. Missing sources are not proof of completion.", s.taskInspect)
-	tool(s, srv, "task_launch", "Launch a non-graphical process owned by a task. Requires Linux user systemd. Captures redacted output (1 MiB per process; overlong lines are discarded). Use app_launch for graphical apps.", s.taskLaunch)
+	tool(s, srv, "task_launch", "Launch a non-graphical process owned by a task (needs Linux user systemd). Output is redacted, 1 MiB per process; overlong lines are dropped. Use app_launch for graphical apps.", s.taskLaunch)
 	tool(s, srv, "task_close", "Close an owned task's processes and exact screen instances. Retains local artifacts. Returns cleanup failures for retry.", s.taskClose)
 }
 func (s *Server) taskCreate(in struct{}) (*mcp.CallToolResult, error) {

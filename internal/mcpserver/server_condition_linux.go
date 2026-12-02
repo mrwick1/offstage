@@ -17,11 +17,11 @@ type taskWaitIn struct {
 	TaskID     string `json:"task_id"`
 	ResourceID string `json:"resource_id" jsonschema:"process resource ID returned by task_launch"`
 	ExitCode   *int   `json:"exit_code,omitempty" jsonschema:"expected exit code; omit to accept any observed exit code"`
-	TimeoutMs  int    `json:"timeout_ms,omitempty" jsonschema:"one overall deadline; default 10000, maximum 600000"`
+	TimeoutMs  int    `json:"timeout_ms,omitempty" jsonschema:"overall deadline; default 10000, maximum 600000"`
 }
 
 func (s *Server) registerConditions(srv *mcp.Server) {
-	addContext(srv, "task_wait", "Wait for an owned task process to exit. Returns satisfied, failed, timed_out, cancelled or unsupported with the last observation. A mismatched exit code or closed task fails. Does not hold the screen lock, so task_close remains available.", func(ctx context.Context, in taskWaitIn) (*mcp.CallToolResult, []audit.Option, error) {
+	addContext(srv, "task_wait", "Wait for a task process to exit. Returns satisfied, failed, timed_out, cancelled or unsupported with the last observation. A wrong exit code or closed task fails. Holds no screen lock.", func(ctx context.Context, in taskWaitIn) (*mcp.CallToolResult, []audit.Option, error) {
 		r, e := s.taskWait(ctx, in)
 		return r, nil, e
 	}, s)

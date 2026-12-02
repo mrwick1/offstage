@@ -19,15 +19,15 @@ import (
 
 type snapIn struct {
 	Screen   string `json:"screen,omitempty"`
-	Mode     string `json:"mode,omitempty" jsonschema:"interactive (default: controls, landmarks, headings) or full"`
-	Root     string `json:"root,omitempty" jsonschema:"ref of a subtree to read instead of the whole screen"`
-	MaxNodes int    `json:"max_nodes,omitempty" jsonschema:"cap on the elements returned, default 300"`
-	Source   string `json:"source,omitempty" jsonschema:"auto (default), cdp, atspi, ocr, or uia on a windows-apps screen"`
-	Window   string `json:"window,omitempty" jsonschema:"screen desktop only: a window address from desktop_windows; default every window on a visible workspace"`
+	Mode     string `json:"mode,omitempty" jsonschema:"interactive (default) or full"`
+	Root     string `json:"root,omitempty" jsonschema:"subtree ref to read instead of the screen"`
+	MaxNodes int    `json:"max_nodes,omitempty" jsonschema:"max elements, default 300"`
+	Source   string `json:"source,omitempty" jsonschema:"auto (default), cdp, atspi, ocr, or uia (windows-apps)"`
+	Window   string `json:"window,omitempty" jsonschema:"screen desktop: window address; default all windows on visible workspaces"`
 }
 
 type actIn struct {
-	Ack             string   `json:"ack,omitempty" jsonschema:"the reason for an action the guard blocked with ack_required; repeat the call with it"`
+	Ack             string   `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
 	Screen          string   `json:"screen,omitempty"`
 	Ref             string   `json:"ref"`
 	Op              string   `json:"op" jsonschema:"click, double_click, type, key, hover or scroll"`
@@ -35,36 +35,36 @@ type actIn struct {
 	Keys            []string `json:"keys,omitempty"`
 	Direction       string   `json:"direction,omitempty"`
 	ScreenshotAfter bool     `json:"screenshot_after,omitempty"`
-	Window          string   `json:"window,omitempty" jsonschema:"screen desktop only: the window of the snapshot that gave the ref"`
-	Verify          *bool    `json:"verify,omitempty" jsonschema:"judge the action by diffing the screen before and after it, see the tool description"`
-	MaxChanges      int      `json:"max_changes,omitempty" jsonschema:"most added and most removed lines the diff lists, each; the rest is counted as +N more. Default 50; negative lists all"`
+	Window          string   `json:"window,omitempty" jsonschema:"screen desktop: window of the snapshot"`
+	Verify          *bool    `json:"verify,omitempty" jsonschema:"see act"`
+	MaxChanges      int      `json:"max_changes,omitempty" jsonschema:"max added and max removed diff lines, each (default 50; negative all); the rest is +N more"`
 }
 
 type findIn struct {
 	Screen    string `json:"screen,omitempty"`
-	Text      string `json:"text" jsonschema:"regular expression on the element name or value"`
+	Text      string `json:"text" jsonschema:"regex on element name or value"`
 	Role      string `json:"role,omitempty"`
-	Root      string `json:"root,omitempty" jsonschema:"ref of a subtree to search instead of the whole screen; each match names its enclosing group"`
-	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"wait up to this long for a match, default 0"`
-	Window    string `json:"window,omitempty" jsonschema:"screen desktop only: a window address from desktop_windows; default every window on a visible workspace"`
+	Root      string `json:"root,omitempty" jsonschema:"subtree ref to search; each match names its group"`
+	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"ms to wait for a match, default 0"`
+	Window    string `json:"window,omitempty" jsonschema:"screen desktop: window address; default all windows on visible workspaces"`
 }
 
 type readPageIn struct {
 	Screen   string `json:"screen,omitempty"`
-	Mode     string `json:"mode,omitempty" jsonschema:"interactive (default: controls, landmarks, headings) or full"`
-	MaxNodes int    `json:"max_nodes,omitempty" jsonschema:"cap on the elements returned, default 1000"`
-	MaxSteps int    `json:"max_steps,omitempty" jsonschema:"cap on the scroll steps, default 30"`
-	Source   string `json:"source,omitempty" jsonschema:"auto (default), cdp or atspi; ocr cannot be merged"`
+	Mode     string `json:"mode,omitempty" jsonschema:"interactive (default) or full"`
+	MaxNodes int    `json:"max_nodes,omitempty" jsonschema:"max elements, default 1000"`
+	MaxSteps int    `json:"max_steps,omitempty" jsonschema:"max scroll steps, default 30"`
+	Source   string `json:"source,omitempty" jsonschema:"auto (default), cdp or atspi"`
 }
 
 const perceiveTimeout = 30 * time.Second
 
 // registerPerceive adds snapshot, act and find.
 func (s *Server) registerPerceive(srv *mcp.Server) {
-	tool(s, srv, "snapshot", "List the elements of a screen as text with refs and screen coordinates. Read this before a screenshot: it costs a fraction of the tokens.", s.snapshot)
-	tool(s, srv, "act", "Click, type, press keys, hover or scroll on an element by its ref from snapshot. Returns what changed on the screen as text, at most max_changes (default 50, negative for all) added and as many removed lines, then +N more. Verify: "+verifyDoc, s.act)
-	tool(s, srv, "read_page", "Scroll an agent screen from the top to the bottom, snapshot at each step, and return every element once, in page order. Use it for a page longer than one viewport. It leaves the page scrolled to the bottom.", s.readPage)
-	tool(s, srv, "find", "Find elements by name or value, optionally waiting until one appears. Controls, landmarks and headings match first; when none match, page text (a status line, a paragraph) matches too. Use it instead of wait plus screenshot.", s.find)
+	tool(s, srv, "snapshot", "List a screen's elements as text with refs and coordinates. Read this before a screenshot: it costs far fewer tokens.", s.snapshot)
+	tool(s, srv, "act", "Click, type, press keys, hover or scroll an element by its ref from snapshot. Returns the screen change as text: at most max_changes (default 50, negative for all) added and as many removed lines, then +N more. Verify: "+verifyFull, s.act)
+	tool(s, srv, "read_page", "Scroll an agent screen top to bottom, snapshot each step, and return every element once in page order. For pages longer than one viewport. Leaves the page scrolled to the bottom.", s.readPage)
+	tool(s, srv, "find", "Find elements by name or value, optionally waiting for one. Controls, landmarks and headings match first, then page text. Use it instead of wait plus screenshot.", s.find)
 }
 
 // tableKey names one screen instance: a reused screen name never inherits
