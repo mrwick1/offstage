@@ -382,12 +382,22 @@ func isStale(err error) bool {
 
 // Find returns the nodes whose name or value matches re (and role, when set).
 // It searches the interactive nodes first, then every node, page text included.
-// With timeout > 0 it polls every 250 ms until a match appears. A timeout
+// With timeout > 0 it polls every 250 ms until a match appears, and a read
+// that timed out on a busy page does not end the wait. A timeout
 // returns an empty slice and no error.
 func Find(ctx context.Context, src Source, t *Table, re *regexp.Regexp, role string, timeout time.Duration) ([]Node, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		nodes, err := src.Nodes(ctx)
+		if slowPage(err) && ctx.Err() == nil && time.Now().Before(deadline) {
+			// A page that navigates answers again on a later poll.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(findPoll):
+			}
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -447,6 +457,7 @@ func FindAuto(ctx context.Context, choose func(context.Context) (Source, error),
 			if !time.Now().Before(deadline) {
 				return nil, err
 			}
+		case slowPage(err) && time.Now().Before(deadline):
 		case err != nil:
 			return nil, err
 		}
