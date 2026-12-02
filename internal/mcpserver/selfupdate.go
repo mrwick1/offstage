@@ -82,7 +82,15 @@ func (s *Server) busy(ctx context.Context) string {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if !s.mu.TryLock() {
+		return "a request is running"
+	}
+	clients := make([]*mcp.ClientSession, 0, len(s.bare))
 	for _, b := range s.bare {
+		clients = append(clients, b)
+	}
+	s.mu.Unlock()
+	for _, b := range clients {
 		res, err := b.CallTool(cctx, &mcp.CallToolParams{Name: "sessions", Arguments: map[string]any{}})
 		if err != nil || res.IsError || len(res.Content) != 1 {
 			return "a browser session"

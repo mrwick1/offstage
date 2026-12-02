@@ -3,13 +3,16 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hexadecimil/offstage/internal/audit"
 	"github.com/hexadecimil/offstage/internal/bare"
 	"github.com/hexadecimil/offstage/internal/registry"
+	"github.com/hexadecimil/offstage/internal/report"
 	"github.com/hexadecimil/offstage/internal/screen"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -33,7 +36,7 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 		original := t.Name
 		copy := *t
 		copy.Name = "browser_" + original
-		copy.Description = "Bare browser. Use browser_* tools for this session. With screen, the browser runs inside that owned offstage screen; without screen it runs headlessly. " + t.Description
+		copy.Description = t.Description
 		raw, err := json.Marshal(t.InputSchema)
 		if err != nil {
 			s.closeBare()
@@ -65,9 +68,9 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 				}
 			}()
 			var entry *audit.Entry
-			s.mu.Lock()
+			// The timer starts before any wait, so the journal shows queue time.
+			start := time.Now()
 			defer func() {
-				s.mu.Unlock()
 				if entry != nil {
 					s.recordTimeline(*entry, result)
 				}
@@ -80,18 +83,28 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 				args = map[string]any{}
 			}
 			metadata := timelineMetadata(args)
-			start := time.Now()
+			journal := journalEntries(original, args)
 			result, err = s.callBare(ctx, original, args, hasWindow)
 			normalizeBareResult(original, result)
 			// The audit keeps only the code of err, never its text.
 			failed := err
 			if err == nil && result != nil && result.IsError {
 				failed = fmt.Errorf("Bare tool failed")
+				if strings.HasPrefix(textResultText(result), "withheld:") {
+					failed = &screen.Error{Code: screen.CodeWithheld, Msg: "Bare withheld a capture"}
+				} else if strings.HasPrefix(textResultText(result), "FAILED page: status ") {
+					failed = &screen.Error{Code: screen.CodePageStatus, Msg: "the page answered with an HTTP error status"}
+				} else if sc, ok := result.StructuredContent.(map[string]any); ok {
+					if f, ok := sc["failure"].(map[string]any); ok && f["code"] == string(screen.CodeInvalidArgs) {
+						failed = &screen.Error{Code: screen.CodeInvalidArgs, Msg: "Bare refused the arguments"}
+					}
+				}
 			}
 			// Bare arguments can contain credentials and scripts. Log metadata only.
 			metadata = append(metadata, audit.WithDuration(time.Since(start)))
 			recordedEntry := audit.Record(copy.Name, struct{}{}, failed, metadata...)
 			entry = &recordedEntry
+			writeJournal(journal, failed, result, time.Since(start))
 			msg := ""
 			if failed != nil {
 				msg = logBlock(recordedEntry, err, result)
@@ -103,19 +116,97 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 	return nil
 }
 
-func (s *Server) callBare(ctx context.Context, name string, args map[string]any, hasWindow bool) (*mcp.CallToolResult, error) {
+// bareLife counts the calls in flight on one Bare client: a call holds the
+// read lock while its RPC runs, and a close takes the write lock, so it waits
+// for them. closed is read and written under that lock.
+type bareLife struct {
+	sync.RWMutex
+	closed bool
+}
+
+var errBareClosed = errors.New("Bare session closed; retry the call")
+
+// lifeOf returns the in-flight guard of b. The caller holds s.mu.
+func (s *Server) lifeOf(b *mcp.ClientSession) *bareLife {
+	if s.bareLife == nil {
+		s.bareLife = map[*mcp.ClientSession]*bareLife{}
+	}
+	l := s.bareLife[b]
+	if l == nil {
+		l = &bareLife{}
+		s.bareLife[b] = l
+	}
+	return l
+}
+
+// sessLock returns the one-slot queue of a Bare session, keyed by backend and
+// session name. The caller holds s.mu.
+func (s *Server) sessLock(key, session string) chan struct{} {
+	if s.bareSess == nil {
+		s.bareSess = map[string]chan struct{}{}
+	}
+	k := key + "\x00" + session
+	c := s.bareSess[k]
+	if c == nil {
+		c = make(chan struct{}, 1)
+		s.bareSess[k] = c
+	}
+	return c
+}
+
+// closeClient closes b after the calls in flight on it end. The caller holds
+// s.mu. A call in flight never takes s.mu, so the wait ends with its RPC.
+func (s *Server) closeClient(b *mcp.ClientSession) {
+	l := s.lifeOf(b)
+	l.Lock()
+	l.closed = true
+	_ = b.Close()
+	l.Unlock()
+	delete(s.bareLife, b)
+}
+
+func (s *Server) hint(key string) string {
+	s.hintMu.Lock()
+	defer s.hintMu.Unlock()
+	return s.bareSessionHints[key]
+}
+
+// setHint remembers the Bare session of the last call on a backend; an empty
+// name forgets it.
+func (s *Server) setHint(key, name string) {
+	s.hintMu.Lock()
+	defer s.hintMu.Unlock()
+	if name == "" {
+		delete(s.bareSessionHints, key)
+		return
+	}
+	if s.bareSessionHints == nil {
+		s.bareSessionHints = map[string]string{}
+	}
+	s.bareSessionHints[key] = name
+}
+
+// journalMu keeps the journal file whole when calls of several sessions end together.
+var journalMu sync.Mutex
+
+// bareClient finds, or starts, the Bare client for the call and removes the
+// screen argument. The caller holds s.mu.
+func (s *Server) bareClient(ctx context.Context, args map[string]any, hasWindow bool) (*mcp.ClientSession, string, error) {
 	key := ""
 	if v, ok := args["screen"]; ok {
 		screenName, ok := v.(string)
 		if !ok || screenName == "" {
-			return nil, fmt.Errorf("screen must name an owned cage screen")
+			return nil, "", fmt.Errorf("screen must name an owned cage screen")
 		}
 		rec, _, err := s.resolve(screenName, false)
 		if err != nil {
-			return nil, err
+			return nil, "", err
+		}
+		if rec.Headed {
+			return nil, "", fmt.Errorf("use chrome_navigate, snapshot and act on a headed Chrome screen")
 		}
 		if rec.Kind == screen.KindHeadless {
-			return nil, fmt.Errorf("use browser_open without screen for a headless Bare session")
+			return nil, "", fmt.Errorf("use browser_open without screen for a headless Bare session")
 		}
 		key = tableKey(rec)
 		if s.bare[key] == nil {
@@ -123,16 +214,16 @@ func (s *Server) callBare(ctx context.Context, name string, args map[string]any,
 			if display == "" {
 				inner, err := registry.ReadInner(rec.Name)
 				if err != nil {
-					return nil, err
+					return nil, "", err
 				}
 				display = inner["WAYLAND_DISPLAY"]
 			}
 			if display == "" {
-				return nil, fmt.Errorf("screen %s has no Wayland socket", rec.Name)
+				return nil, "", fmt.Errorf("screen %s has no Wayland socket", rec.Name)
 			}
 			b, err := bare.Start(ctx, display)
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			s.bare[key] = b
 		}
@@ -144,29 +235,57 @@ func (s *Server) callBare(ctx context.Context, name string, args map[string]any,
 	}
 	b := s.bare[key]
 	if b == nil {
-		return nil, fmt.Errorf("Bare is unavailable; restart the offstage MCP server")
+		return nil, "", fmt.Errorf("Bare is unavailable; restart the offstage MCP server")
+	}
+	return b, key, nil
+}
+
+// callBare runs one Bare call. It takes s.mu only to find the client. Calls on
+// one Bare session run in order; calls on other sessions run at the same time.
+func (s *Server) callBare(ctx context.Context, name string, args map[string]any, hasWindow bool) (*mcp.CallToolResult, error) {
+	sessionName, _ := args["session"].(string)
+	if sessionName == "" {
+		sessionName = "main"
+	}
+	s.mu.Lock()
+	b, key, err := s.bareClient(ctx, args, hasWindow)
+	var life *bareLife
+	var queue chan struct{}
+	if err == nil {
+		life, queue = s.lifeOf(b), s.sessLock(key, sessionName)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case queue <- struct{}{}:
+		defer func() { <-queue }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	life.RLock()
+	if life.closed {
+		life.RUnlock()
+		return nil, errBareClosed
 	}
 	result, err := b.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+	life.RUnlock()
 	if err == nil && result != nil {
-		if s.bareSessionHints == nil {
-			s.bareSessionHints = map[string]string{}
-		}
-		sessionName, _ := args["session"].(string)
-		if sessionName == "" {
-			sessionName = "main"
-		}
 		if name == "close" && !result.IsError {
-			delete(s.bareSessionHints, key)
+			s.setHint(key, "")
 		} else {
-			s.bareSessionHints[key] = sessionName
+			s.setHint(key, sessionName)
 		}
 	}
 	return result, err
 }
 
 func (s *Server) closeBare() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for key, b := range s.bare {
-		_ = b.Close()
+		s.closeClient(b)
 		delete(s.bare, key)
 	}
 }
@@ -201,7 +320,11 @@ func normalizeBareResult(name string, result *mcp.CallToolResult) {
 		result.IsError = true
 	}
 	if known && result.StructuredContent == nil {
-		result.StructuredContent = map[string]any{"ok": !failed, "result_source": "bare_report"}
+		// Some MCP clients show only the structured content, so it carries the receipt text too.
+		result.StructuredContent = map[string]any{"ok": !failed, "result_source": "bare_report", "text": text}
+	} else if sc, ok := result.StructuredContent.(map[string]any); ok && text != "" && sc["text"] == nil {
+		// Bare's act sends a status object; the receipt and diff are only in the text block.
+		sc["text"] = text
 	}
 }
 
@@ -212,4 +335,99 @@ func textResultText(res *mcp.CallToolResult) string {
 		}
 	}
 	return ""
+}
+
+// journalEntries builds the journal lines of one Bare call from a copy of its
+// arguments. It keeps no typed text, eval code, URL query, cookie or secret:
+// only the arguments named here are read. A steps call gives one line per step.
+func journalEntries(tool string, args map[string]any) []report.JournalEntry {
+	str := func(k string) string { v, _ := args[k].(string); return v }
+	browser := str("session")
+	if browser == "" {
+		browser = "main"
+	}
+	e := report.JournalEntry{Browser: browser, Tool: tool, Op: str("op"), Key: str("key")}
+	if u := str("url"); u != "" && (tool == "open" || e.Op == "goto") {
+		e.URL = report.URLPath(u)
+	}
+	if v, ok := args["dy"].(float64); ok {
+		e.DY = v
+	}
+	if ref := str("ref"); ref != "" {
+		e.Loc = "ref=" + ref
+	} else if loc := str("loc"); loc != "" {
+		e.Loc = loc
+	} else if tool == "find" {
+		var parts []string
+		for _, k := range []string{"role", "name", "label", "text", "placeholder", "css"} {
+			if v := str(k); v != "" {
+				parts = append(parts, fmt.Sprintf("%s=%q", k, v))
+			}
+		}
+		e.Loc = strings.Join(parts, " ")
+	}
+	if e.Op == "type" || e.Op == "fill" {
+		e.TextLen = len([]rune(str("text")))
+	}
+	if code := str("js"); tool == "eval" && code != "" {
+		e.CodeLen, e.CodeHash = len([]rune(code)), report.CodeHash(code)
+	}
+	if ex := str("expect"); ex != "" {
+		var lines []string
+		for _, l := range strings.Split(ex, "\n") {
+			if l = report.StepLine(l); l != "" {
+				lines = append(lines, l)
+			}
+		}
+		e.Expect = strings.Join(lines, "; ")
+	}
+	if steps := str("steps"); steps != "" && (tool == "step" || tool == "run_steps") {
+		var out []report.JournalEntry
+		for _, l := range strings.Split(steps, "\n") {
+			l = report.StepLine(l)
+			if l == "" || strings.HasPrefix(l, "#") {
+				continue
+			}
+			se := report.JournalEntry{Browser: browser, Tool: tool, Op: strings.Fields(l)[0], Loc: l}
+			out = append(out, se)
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return []report.JournalEntry{e}
+}
+
+// writeJournal finishes the journal lines with the result and writes them.
+// A write error never fails the tool call.
+func writeJournal(entries []report.JournalEntry, failed error, result *mcp.CallToolResult, d time.Duration) {
+	status, page, failure := "ok", "", ""
+	if result != nil {
+		if sc, ok := result.StructuredContent.(map[string]any); ok {
+			page, _ = sc["page_status"].(string)
+			if f, ok := sc["failure"].(map[string]any); ok {
+				failure, _ = f["code"].(string)
+			}
+		}
+	}
+	if failed != nil {
+		status = "error"
+		var se *screen.Error
+		if errors.As(failed, &se) {
+			status = string(se.Code)
+		} else if failure != "" {
+			status = failure
+		}
+	}
+	id, client := audit.Session()
+	journalMu.Lock()
+	defer journalMu.Unlock()
+	for _, e := range entries {
+		e.Session, e.Client = id, client
+		e.Status, e.PageStatus, e.Failure = status, page, failure
+		if len(entries) == 1 {
+			e.Ms = d.Milliseconds()
+		}
+		_ = report.LogJournal(e)
+	}
 }

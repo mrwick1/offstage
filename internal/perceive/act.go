@@ -40,6 +40,9 @@ type ActOp struct {
 	Text      string
 	Keys      []string
 	Direction string // scroll only, default "down"
+	// MaxChanges caps the added and the removed lines of the diff: 0 is
+	// DefaultMaxChanges, a negative value is no cap.
+	MaxChanges int
 }
 
 // mode returns m, or ModeInteractive when m is empty. OCR nodes all have
@@ -206,7 +209,7 @@ func actWith(ctx context.Context, src Source, t *Table, op ActOp, send func(n No
 		return Diff{}, err
 	}
 	t.Assign(after)
-	return DiffNodes(before, after), nil
+	return DiffNodes(before, after).Cap(op.MaxChanges), nil
 }
 
 // aim readies n for the pointer input of op. It waits for a stable
@@ -379,14 +382,40 @@ func isStale(err error) bool {
 
 // Find returns the nodes whose name or value matches re (and role, when set).
 // It searches the interactive nodes first, then every node, page text included.
-// With timeout > 0 it polls every 250 ms until a match appears. A timeout
+// With timeout > 0 it polls every 250 ms until a match appears, and a read
+// that timed out on a busy page does not end the wait. A timeout
 // returns an empty slice and no error.
-func Find(ctx context.Context, src Source, t *Table, re *regexp.Regexp, role string, timeout time.Duration) ([]Node, error) {
+func Find(ctx context.Context, src Source, t *Table, re *regexp.Regexp, role, root string, timeout time.Duration) ([]Node, error) {
+	rootKey := ""
+	if root != "" {
+		n, ok := t.Lookup(root)
+		if !ok {
+			return nil, screen.Errf(screen.CodeStaleRef, "take a new snapshot", "unknown ref %s", root)
+		}
+		rootKey = n.Key
+	}
 	deadline := time.Now().Add(timeout)
 	for {
 		nodes, err := src.Nodes(ctx)
+		if slowPage(err) && ctx.Err() == nil && time.Now().Before(deadline) {
+			// A page that navigates answers again on a later poll.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(findPoll):
+			}
+			continue
+		}
 		if err != nil {
 			return nil, err
+		}
+		var rootNode Node
+		if rootKey != "" {
+			i := slices.IndexFunc(nodes, func(n Node) bool { return n.Key == rootKey })
+			if i < 0 {
+				return nil, screen.Errf(screen.CodeStaleRef, "take a new snapshot", "root %s is gone", root)
+			}
+			rootNode = nodes[i]
 		}
 		hit := func(n Node) bool {
 			return (role == "" || n.Role == role) && (re.MatchString(n.Name) || re.MatchString(n.Value))
@@ -394,18 +423,33 @@ func Find(ctx context.Context, src Source, t *Table, re *regexp.Regexp, role str
 		// Interactive nodes match first. Only when none match does Find
 		// search every node, so that page text (a status line, a paragraph)
 		// can be found too.
-		all := Filter(nodes, mode(src, ModeInteractive), "")
-		if !slices.ContainsFunc(all, hit) {
-			if full := Filter(nodes, ModeFull, ""); slices.ContainsFunc(full, hit) {
-				all = full
+		m := mode(src, ModeInteractive)
+		scoped := Filter(nodes, m, rootKey)
+		if !slices.ContainsFunc(scoped, hit) {
+			if full := Filter(nodes, ModeFull, rootKey); slices.ContainsFunc(full, hit) {
+				m, scoped = ModeFull, full
 			}
 		}
 		// Assign the whole read, not only the matches, so that the refs of
-		// the other nodes stay valid.
-		t.Assign(all)
+		// the other nodes stay valid. The root stays too, for the next scoped find.
+		assigned := Filter(nodes, m, "")
+		if rootKey != "" && !slices.ContainsFunc(assigned, func(n Node) bool { return n.Key == rootKey }) {
+			assigned = append(assigned, rootNode)
+		}
+		t.Assign(assigned)
 		matches := []Node{}
-		for _, n := range all {
+		parents := make(map[string]Node, len(nodes))
+		for _, n := range nodes {
+			parents[n.Key] = n
+		}
+		refs := make(map[string]string, len(assigned))
+		for _, n := range assigned {
+			refs[n.Key] = n.Ref
+		}
+		for _, n := range scoped {
 			if hit(n) {
+				n.Ref = refs[n.Key]
+				n.Group = groupOf(parents, n)
 				matches = append(matches, n)
 			}
 		}
@@ -424,18 +468,41 @@ func Find(ctx context.Context, src Source, t *Table, re *regexp.Regexp, role str
 	}
 }
 
+// groupRoles are the roles of the containers that name a match.
+var groupRoles = map[string]bool{
+	"panel": true, "frame": true, "dialog": true, "tool_bar": true, "menu_bar": true, "list": true,
+	"table": true, "tree": true, "tree_table": true, "page_tab_list": true, "section": true,
+	"group": true, "form": true, "region": true,
+}
+
+// groupOf returns the name of the nearest named container above the AT-SPI
+// node n, "" for another source.
+func groupOf(byKey map[string]Node, n Node) string {
+	if !isATSPI(n) {
+		return ""
+	}
+	for k, i := n.Parent, 0; k != "" && i <= len(byKey); i++ { // the cap guards against a cycle
+		p := byKey[k]
+		if groupRoles[p.Role] && p.Name != "" {
+			return p.Name
+		}
+		k = p.Parent
+	}
+	return ""
+}
+
 // FindAuto is Find for a screen with no recorded source. An app that has
 // just launched may not be on the a11y bus yet, so it runs choose again on
 // every poll and closes each source after one read. A no_source error from
 // choose or from the read also means "not up yet" and is retried until the
 // timeout. Only a read with a match records its source in the table.
-func FindAuto(ctx context.Context, choose func(context.Context) (Source, error), t *Table, re *regexp.Regexp, role string, timeout time.Duration) ([]Node, error) {
+func FindAuto(ctx context.Context, choose func(context.Context) (Source, error), t *Table, re *regexp.Regexp, role, root string, timeout time.Duration) ([]Node, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		matches := []Node{}
 		src, err := choose(ctx)
 		if err == nil {
-			matches, err = Find(ctx, src, t, re, role, 0)
+			matches, err = Find(ctx, src, t, re, role, root, 0)
 			src.Close()
 		}
 		var se *screen.Error
@@ -444,6 +511,7 @@ func FindAuto(ctx context.Context, choose func(context.Context) (Source, error),
 			if !time.Now().Before(deadline) {
 				return nil, err
 			}
+		case slowPage(err) && time.Now().Before(deadline):
 		case err != nil:
 			return nil, err
 		}

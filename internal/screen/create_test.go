@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/hexadecimil/offstage/internal/registry"
 )
@@ -58,13 +59,51 @@ func TestRemoveProfilesKeepsNamedProfile(t *testing.T) {
 }
 
 // Cage inherits XDG_RUNTIME_DIR. Without it, cage cannot publish a socket,
-// so startCage answers at once instead of after the 5 s wait.
+// so startCage answers at once instead of after the socket wait.
 func TestStartCageNeedsRuntimeDir(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	os.Unsetenv("XDG_RUNTIME_DIR")
-	err := startCage(nil, &registry.Screen{Name: "hc-x"}, "offstage", "pixman", false)
+	_, err := startCage(nil, &registry.Screen{Name: "hc-x"}, "offstage", "pixman", false)
 	var e *Error
 	if !errors.As(err, &e) || e.Code != CodeCageFailed {
 		t.Fatalf("got %v, want code %s", err, CodeCageFailed)
+	}
+}
+
+// A cold GPU can hold cage in EGL setup for several seconds (OFS-72). The
+// wait must cover that, and must end at once when cage itself exits.
+func TestCageStartTimeoutCoversSlowGPU(t *testing.T) {
+	if cageStartTimeout < 15*time.Second {
+		t.Fatalf("cageStartTimeout = %s, want at least 15s", cageStartTimeout)
+	}
+}
+
+func TestWaitInnerReadsLateSocket(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	if _, err := registry.EnsureDir(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = registry.WriteAtomic(registry.InnerPath("hc-x"), []byte("WAYLAND_DISPLAY=wayland-9\n"), 0o600)
+	}()
+	m, err := waitInner("hc-x", 5*time.Second, make(chan struct{}))
+	if err != nil || m["WAYLAND_DISPLAY"] != "wayland-9" {
+		t.Fatalf("got %v, %v", m, err)
+	}
+}
+
+func TestWaitInnerStopsWhenCageExits(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	exited := make(chan struct{})
+	close(exited)
+	start := time.Now()
+	_, err := waitInner("hc-x", 10*time.Second, exited)
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodeCageFailed {
+		t.Fatalf("got %v, want code %s", err, CodeCageFailed)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("waited %s after cage exited", d)
 	}
 }

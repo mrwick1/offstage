@@ -4,8 +4,8 @@ This guide is for the Windows tester of the closed offstage beta. Thank you
 for testing. Please read it once before you install.
 
 On Windows, the bundled Bare browser runs headlessly. It opens no desktop window.
-The agent can do browser work only. Linux has more tools. See "What works on
-Windows".
+Headed Chrome is available as an opt-in mode. It runs on a private Windows
+desktop and has a read-only mirror.
 
 All results so far come from a Windows 11 VM. Nobody has verified this build on
 real Windows hardware. Anything about GPU or hardware behavior is not verified.
@@ -33,7 +33,7 @@ The beta is a pre-release. The installer skips pre-releases unless you pin the
 version. Set `OFFSTAGE_VERSION`. Run this in PowerShell:
 
 ```
-$env:OFFSTAGE_VERSION = 'v0.11.0-beta.13'
+$env:OFFSTAGE_VERSION = 'v0.11.0-beta.20'
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/beta/install.ps1))) -Agents none
 ```
 
@@ -115,26 +115,19 @@ Without a key, reports wait on your machine. They are not lost.
 
 ## What works on Windows
 
-The agent has these tools:
+Use the bundled Bare browser through `browser_*`. Use `report_issue` to
+report Offstage problems.
 
-- Screens: `screen_create`, `screen_destroy`, `screen_list`, `browser_open`.
-- Input: `click`, `double_click`, `type`, `key`, `scroll`, `drag`, `move`,
-  `wait`.
-- Reading: `screenshot`, `snapshot`, `act`, `find`, `read_page`, `watch`.
-- DevTools: `devtools_eval`, `devtools_console`, `devtools_network`,
-  `devtools_trace`, `devtools_heap`, `devtools_audit`, `devtools_emulate`.
-- Recording: `record_start`, `record_stop`. They need `ffmpeg`.
-- Reports: `report_issue`.
+For headed Chrome, install Google Chrome and start the MCP client from an
+interactive Windows login.
 
-The server does not list these tools on Windows. They are planned after v1:
-
-- Native apps (`app_launch`, `app_close`, `windows`).
-- `desktop_*`.
-- `notify_*`.
-- `clipboard_*`.
-- `mirror`.
-
-Coordinates are page pixels.
+1. Call `screen_create` with `{"kind":"windows-chrome"}`.
+2. Call `chrome_navigate` with the returned screen name and a URL.
+3. Use `snapshot`, `act`, `find`, `read_page`, `screenshot` or the coordinate
+   input tools. Coordinates are page pixels.
+4. To watch, run `offstage mirror <screen>` or use the `mirror` tool.
+   Closing the mirror lets the agent continue. The mirror shows page content.
+5. Call `screen_destroy` to close Chrome, its mirror, and its temporary profile.
 
 ## What the agent reports and when
 
@@ -292,9 +285,7 @@ the state of offstage. It also removes bare, if the installer put it there. Chro
 
 ## Known limits
 
-- Browser sessions are headless. Native apps, desktop tools, mirrors and
-  recording are unavailable on Windows.
+- Native apps, desktop input and recording are unavailable on Windows.
 - Bare uses its own engine. Check compatibility with the target app.
-- Chrome DevTools, Lighthouse, performance traces and heap snapshots are
-  unavailable. Use browser console, network and diagnosis tools.
+- For Bare diagnostics, use browser console, network and diagnosis tools.
 - The Bare migration has not been tested on Windows hardware or in the VM.

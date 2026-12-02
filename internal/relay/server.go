@@ -219,7 +219,16 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request, tester string) {
 	}
 	m.redact()
 
-	if id, dup := s.Store.Item(m.Fingerprint); m.Fingerprint != "" && dup {
+	id, dup := s.Store.Item(m.Fingerprint)
+	if m.Fingerprint != "" && dup {
+		closed, err := s.closed(id)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		dup = !closed
+	}
+	if m.Fingerprint != "" && dup {
 		if err := s.Plane.Comment(id, m.html(tester, true)); err != nil {
 			s.fail(w, err)
 			return
@@ -270,6 +279,20 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request, tester string) {
 
 // hookDelays waits before each retry of a hook send. Four attempts in total.
 var hookDelays = []time.Duration{2 * time.Second, 8 * time.Second, 30 * time.Second}
+
+// closed reports whether a work item is Closed. A report that matches a
+// closed item gets a new item, so the hook sees it.
+func (s *Server) closed(id string) (bool, error) {
+	it, err := s.Plane.Get(id)
+	if err != nil {
+		return false, err
+	}
+	states, err := s.Plane.States()
+	if err != nil {
+		return false, err
+	}
+	return it.State != "" && it.State == states["Closed"], nil
+}
 
 // notify tells the hook about a new work item. It sends only checked fields,
 // never report text, so the receiver reads the item from Plane. The send runs

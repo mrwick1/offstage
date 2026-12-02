@@ -152,7 +152,7 @@ func (s *Server) failureState(ctx context.Context, e audit.Entry) (*task.Event, 
 		return nil, unavailable
 	}
 	if b := s.bare[e.ScreenInstance]; b != nil {
-		name := s.bareSessionHints[e.ScreenInstance]
+		name := s.hint(e.ScreenInstance)
 		if name == "" {
 			return nil, unavailable
 		}
@@ -270,7 +270,7 @@ func (s *Server) taskTimeline(ctx context.Context, in timelineIn) (*mcp.CallTool
 				return nil, err
 			}
 			if b := s.bare[identity]; b != nil {
-				name := s.bareSessionHints[identity]
+				name := s.hint(identity)
 				if name == "" {
 					sources[source] = task.SourceState{Status: "unavailable", Note: "no selected Bare session"}
 					s.mu.Unlock()

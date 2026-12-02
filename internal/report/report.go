@@ -104,17 +104,23 @@ func Build(r Request) (*Bundle, error) {
 		return nil, fmt.Errorf("reports are for linux and windows, not %s", runtime.GOOS)
 	}
 	entries := readEntries(audit.Path())
+	id, _ := audit.Session()
 	trace := traceOf(entries, r.Screen)
+	if r.Screen == "" && id != "" {
+		trace = traceOf(sessionTrace(entries, id), "")
+	}
 	files := map[string][]byte{
 		"trace.jsonl": joinLines(trace),
 		"env.txt":     []byte(Env()),
 	}
-	id, _ := audit.Session()
 	if st := sessionTrace(entries, id); len(st) > 0 {
 		files["session-trace.jsonl"] = joinLines(st)
 	}
 	if bl := sessionBlocks(BlocksPath(), id); len(bl) > 0 {
 		files["blocks.jsonl"] = bl
+	}
+	if j := sessionJournal(JournalPath(), id); len(j) > 0 {
+		files["bare/journal.jsonl"] = j
 	}
 	for name, data := range Logs(screen.LogDir(), r.Screen) {
 		files["logs/"+name] = data
@@ -129,7 +135,7 @@ func Build(r Request) (*Bundle, error) {
 		files[name] = data
 	}
 	var crashes []string
-	fingerprint := Fingerprint(trace)
+	fingerprint := Fingerprint(trace, r.Title)
 	if r.Area == "crash" {
 		for _, p := range Crashes() {
 			data, err := os.ReadFile(p)
@@ -210,10 +216,14 @@ func isText(name string) bool {
 }
 
 // zipFiles writes the files in name order. Over the size limit it drops the
-// screenshot first, then the logs, the session trace and the block log.
+// Bare screenshot first, then the screenshot, the Bare network log, the logs,
+// the session trace and the block log. It writes manifest.json last, so the
+// manifest lists only the files that are in the zip.
 func zipFiles(files map[string][]byte) ([]byte, []string, error) {
-	for _, drop := range []string{"", "screenshot.png", "logs/", "session-trace.jsonl", "blocks.jsonl"} {
+	var dropped []string
+	for _, drop := range []string{"", "bare/screenshot.png", "screenshot.png", "bare/network.txt", "bare/journal.jsonl", "logs/", "session-trace.jsonl", "blocks.jsonl"} {
 		if drop != "" {
+			dropped = append(dropped, "dropped "+drop)
 			for name := range files {
 				if name == drop || (strings.HasSuffix(drop, "/") && strings.HasPrefix(name, drop)) {
 					delete(files, name)
@@ -221,6 +231,8 @@ func zipFiles(files map[string][]byte) ([]byte, []string, error) {
 			}
 			files["dropped.txt"] = append(files["dropped.txt"], []byte("dropped "+drop+" to fit the size limit\n")...)
 		}
+		delete(files, "manifest.json")
+		files["manifest.json"] = manifest(files, dropped)
 		names := make([]string, 0, len(files))
 		for n := range files {
 			names = append(names, n)
@@ -245,6 +257,31 @@ func zipFiles(files map[string][]byte) ([]byte, []string, error) {
 		}
 	}
 	return nil, nil, errors.New("the bundle is over 4 MB even without the screenshot, the logs, the session trace and the block log")
+}
+
+// manifest lists the files of a bundle with their source, and what is
+// missing: the notes of the caller and the files dropped for size.
+func manifest(files map[string][]byte, dropped []string) []byte {
+	src := map[string]string{}
+	for n := range files {
+		switch {
+		case strings.HasPrefix(n, "bare/"):
+			src[n] = "bare"
+		case n == "snapshot.txt" || n == "screenshot.png":
+			src[n] = "mcp"
+		default:
+			src[n] = "bundle"
+		}
+	}
+	missing := []string{}
+	for _, l := range strings.Split(string(files["notes.txt"]), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			missing = append(missing, l)
+		}
+	}
+	missing = append(missing, dropped...)
+	data, _ := json.MarshalIndent(map[string]any{"format": 1, "offstage": version.Version, "bare": "", "files": src, "missing": missing}, "", "  ")
+	return data
 }
 
 // Trace returns the action log lines of a screen, from the screen_create
@@ -303,12 +340,17 @@ func traceOf(all []audit.Entry, name string) []audit.Entry {
 }
 
 // Fingerprint names a problem by the last failed call: its tool, its error
-// code and the platform. A report with no failed call has none, so it is
+// code and the platform. The generic code "error" names no problem, so the
+// report title is added. A report with no failed call has none, so it is
 // never merged with another.
-func Fingerprint(trace []audit.Entry) string {
+func Fingerprint(trace []audit.Entry, title string) string {
 	for i := len(trace) - 1; i >= 0; i-- {
 		if e := trace[i]; e.Error != "" {
-			sum := sha256.Sum256([]byte(e.Tool + "|" + e.Error + "|" + runtime.GOOS))
+			key := e.Tool + "|" + e.Error + "|" + runtime.GOOS
+			if e.Error == "error" {
+				key += "|" + title
+			}
+			sum := sha256.Sum256([]byte(key))
 			return hex.EncodeToString(sum[:8])
 		}
 	}

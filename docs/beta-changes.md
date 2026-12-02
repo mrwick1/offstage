@@ -6,6 +6,95 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.0-beta.20 (2026-12-02)
+
+- New (Windows): an opt-in headed Chrome screen on a private desktop. Call
+  `screen_create` with `{"kind":"windows-chrome"}`, then `chrome_navigate`.
+  Run `offstage mirror <screen>` to watch the page. Your own desktop, focus
+  and cursor stay untouched.
+- Docs (Linux and Windows, OFS-71): the offstage skill now says that Bare
+  does not load web fonts. Bare draws all text with three built-in faces. A
+  font check that shows only the generic family is expected, not a bug.
+- Bare v0.1.24 rolls out with this build (Linux and Windows). A custom
+  checkbox now matches by its wrapping label (OFS-70). A page scrolls to the
+  URL fragment after a load and after a fragment navigation (OFS-69). A
+  reused DOM node no longer keeps the class list of the old node (OFS-68).
+  Same-origin popup callbacks now reach the opener, element matches are
+  ranked better, and an idle page uses less CPU and memory.
+- Retest: on Windows, a `windows-chrome` screen with a mirror; in Bare, a
+  checkbox inside a label, a link to `#section` on a long page, and a page
+  that rebuilds a list in place.
+
+## v0.11.0-beta.19 (2026-11-28)
+
+- Fix (Linux and Windows, OFS-65): a Bare call refused for wrong arguments
+  (`invalid_arguments`) no longer counts toward an automatic report. Before,
+  three such refusals in a row on one tool filed an `[auto]` report. Other
+  Bare failures still count.
+- Bare v0.1.22 rolls out with this build (Linux and Windows). A `blob:`
+  iframe now loads its document, and `window.open` with an empty URL opens
+  no tab (OFS-64).
+- Retest: three `browser_act` calls with a wrong argument in a row, then
+  check that no `[auto]` report is filed; a page with a `blob:` iframe.
+
+## v0.11.0-beta.18 (2026-11-26)
+
+- Fix (Linux and Windows, OFS-57): a Bare screenshot that is withheld
+  because a secret shows on the page no longer counts toward an automatic
+  report. Before, three such refusals in a row filed an `[auto]` report.
+- Bare v0.1.21 rolls out with this build (Linux and Windows). A step with a
+  syntax error, such as a `fill` text without quotes or an `expect` without a
+  state, now fails as a bad argument and says what is missing (OFS-58).
+  Grafana 13 pages now load (OFS-59). It also adds IndexedDB that persists in
+  a saved profile, sends ArrayBuffer request bodies as bytes, and fixes
+  several layout and DOM errors.
+- Retest: three `browser_screenshot` calls on a page that shows a secret;
+  `browser_ensure_session` with a wrong step; a Grafana login page.
+
+## v0.11.0-beta.17 (2026-11-24)
+
+- Bare v0.1.19 rolls out with this build (Linux and Windows). Pages with
+  WebSocket connections now support compressed messages
+  (permessage-deflate). An idle open WebSocket no longer uses CPU in the
+  browser. A page event with several listeners no longer crashes Bare when
+  memory is reclaimed between two listeners.
+- Retest: a page that uses a WebSocket (chat or live updates), and a page
+  that sends messages between frames or workers.
+
+## v0.11.0-beta.16 (2026-11-22)
+
+- Fix (Linux and Windows, OFS-21): `act` now lists at most 50 added and 50
+  removed lines in its diff and ends with a count of the rest. A new
+  `max_changes` input changes the limit; a negative value lists everything.
+  Before, a click on a long dropdown could return tens of thousands of
+  characters.
+- Fix (relay, OFS-48): a report that matches a Closed item now files a new
+  item. Before, it went to the closed item and nobody saw it.
+- Bare stays at v0.1.16 with this build. The Bare fixes for OFS-19, OFS-21,
+  OFS-26, OFS-31, OFS-46 and OFS-47 come in a later build.
+- Retest: an `act` click that opens a long dropdown.
+
+## v0.11.0-beta.15 (2026-11-18)
+
+- Change: the offstage instructions now teach the Bare loop: verify on the
+  page, not on the click receipt; refs end at navigation; read the page
+  before you retry a side effect. Report a Bare problem with `report_issue`,
+  area `bare`. Before, this text came from Bare and did not reach the agent.
+- Change: offstage no longer sets `BARE_MCP_REPORT`. The next Bare release
+  drops it and the `--workspace` option.
+- Remove a standalone `bare` MCP registration. Use only `browser_*`.
+- Internal: the unused `bin/offstage-bare-mcp` launcher is removed.
+- Retest: nothing by hand; the build arrives within an hour.
+
+## v0.11.0-beta.14 (2026-11-17)
+
+- Fix (Linux, OFS-22): `type` on a headless screen now presses Return for
+  each `\n` and Tab for each `\t`. Before, they went in as characters, so
+  form submit and key handlers did not run. Cage screens and Bare do not
+  change. Windows builds do not expose `act`, so Windows does not change.
+- Internal: PR checks and a relay hook for automatic fixes.
+- Retest: nothing by hand; the build arrives within an hour.
+
 ## v0.11.0-beta.13 (2026-11-17)
 
 - New: the offstage MCP server updates itself while it runs. About once an

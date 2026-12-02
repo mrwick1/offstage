@@ -1,6 +1,6 @@
 ---
 name: offstage
-description: REQUIRED before launching any graphical application FOR YOURSELF (testing a UI, taking screenshots, driving an app, computer-use) on a Hyprland desktop, or in the Bare browser on Windows. Not for apps the human asked you to open for them: those go on their normal screens. Triggers - launch/open/test a GUI app, screenshot of an app, click/type in an app, computer-use, open_application, headless output.
+description: REQUIRED before launching any graphical application FOR YOURSELF (testing a UI, taking screenshots, driving an app, computer-use) on a Hyprland desktop, or testing a graphical app on Windows. Not for apps the human asked you to open for them: those go on their normal screens. Triggers - launch/open/test a GUI app, screenshot of an app, click/type in an app, computer-use, open_application, headless output.
 ---
 
 # offstage: your own screen, never the human's
@@ -32,8 +32,8 @@ installs nothing and asks them for a password for nothing. `cage_failed` means c
 ## Browser: Bare
 
 Bare is required and ships with offstage as `bare-mcp` and `bare-drive`.
-Use the `browser_*` tools of the offstage MCP server for all browser work.
-Do not launch Chrome or use it as a fallback. Report unsupported pages with
+Use the `browser_*` tools of the offstage MCP server by default.
+Report unsupported Bare pages with
 `report_issue`, area `bare`.
 
 1. Call `browser_open` with `url` and a unique `session`. It runs headlessly.
@@ -52,19 +52,31 @@ configured prefix can change the name you supplied. Use one browser session per 
 then call `screen_destroy`. Destroying the screen also closes its browser process.
 Use `record_start` with `crop: "none"` to record a visible browser screen.
 
-Headless sessions do not need `screen_create`. On Windows, only headless Bare
-sessions and `report_issue` are available. Native apps, mirrors, desktop input
-and recording are unavailable there. Chrome is not required on either platform.
+Headless Bare sessions need no `screen_create` or Chrome installation.
+On Windows, use headed Chrome only when the human asks for headed mode.
+Call `screen_create` with `kind: "windows-chrome"` from an interactive login.
+Pass the returned screen name to `chrome_navigate`, `snapshot`, `act`,
+`find`, and `screenshot`. Use `mirror` only when the human asks to watch.
+Call `screen_destroy` when finished. Native apps, desktop input, and recording
+are unavailable on Windows.
 
 The browser uses its own engine and protocol. It does not implement Chrome
 DevTools, Lighthouse, performance traces, heap snapshots or CDP emulation.
 Do not call `devtools_*` for Bare. Use viewport `width` and `height` on browser
 session creation when testing another screen size.
 
+Bare does not load web fonts. It draws all text with three built-in faces:
+Noto Sans, Noto Serif and Noto Sans Mono. A `@font-face` rule, `next/font` or
+Google Fonts has no effect on the rendered text. `getComputedStyle().fontFamily`
+returns only `sans-serif`, `serif` or `monospace`. `document.fonts` lists only
+faces that a script adds with `FontFace`. Bare screenshots and these values
+cannot check font families. Say so in your result. Do not report this limit as
+a Bare problem.
+
 `offstage browser` serves Bare's native MCP protocol on stdin/stdout for a
 standalone client. The former `offstage browser [screen] [url]` command is removed.
-A previously registered standalone `bare` MCP server can remain installed;
-prefer offstage's `browser_*` tools so visible sessions stay isolated.
+Use only offstage's `browser_*` tools. If a standalone `bare` MCP server is
+also registered, do not use it: visible sessions stay isolated only through offstage.
 
 ## How (MCP tools)
 
@@ -73,6 +85,7 @@ prefer offstage's `browser_*` tools so visible sessions stay isolated.
 2. `app_launch` with the native application's command. Use a dedicated profile for single-instance applications. For Electron apps, `debug: true` enables CDP-backed text snapshots. Browser pages use the Bare workflow above.
 3. `snapshot` **first**, not `screenshot`. It lists the elements of the screen as text, one per line, with a ref, a role, a name and screen coordinates. It costs a fraction of the tokens of an image.
 4. `act` on a ref: `click`, `double_click`, `type` (with `text`), `key` (with `keys`), `hover` or `scroll`. The reply lists what changed on the screen, so you often need no new snapshot.
+   The diff lists at most 50 added and 50 removed lines, then `+N more`. Pass `max_changes` to change it (negative lists all).
 5. `find` (a regular expression on the name or value, with `timeout_ms`) to wait for an element. Controls, landmarks and headings match first. When none match, page text matches too, so `find` can check a status line or a success message. Use it instead of `wait` plus a screenshot.
 6. `screenshot` only when the snapshot does not explain the screen: a canvas, an image, a layout question. Then `click` / `type` / `key` / `scroll` / `drag` take **screen pixel coordinates**. Use `wait` (stability or title) instead of sleeping. Ask for `screenshot_after` only when you need to see the result; `settle_ms` on `screenshot` waits for a toast or an animation first. Pass `path` (or `path: "auto"` for `<cache dir>/offstage/shots/<screen>-<time>.png`) to write the image to a file and get only the path back. Use it to hand evidence to another agent without the image entering your context.
 7. `screen_destroy` **as soon as you are done**, before handing back to the human. If you keep a screen open between steps, say so.

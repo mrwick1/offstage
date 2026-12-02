@@ -162,6 +162,7 @@ func runAct(e *Env) int {
 func runFind(e *Env) int {
 	fs := e.flags("find")
 	role := fs.String("role", "", "keep only this role")
+	root := fs.String("root", "", "search only below this ref")
 	timeoutMs := fs.Int("timeout", 0, "wait up to this many milliseconds for a match")
 	if err := e.parse(fs); err != nil {
 		return ExitUsage
@@ -172,7 +173,7 @@ func runFind(e *Env) int {
 	case 2:
 		name, expr = fs.Arg(0), fs.Arg(1)
 	default:
-		return e.errorf("usage: offstage find [-role R] [-timeout ms] [screen] <regexp>")
+		return e.errorf("usage: offstage find [-role R] [-root REF] [-timeout ms] [screen] <regexp>")
 	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
@@ -193,11 +194,11 @@ func runFind(e *Env) int {
 			return e.fail(err)
 		}
 		defer src.Close()
-		nodes, err = perceive.Find(ctx, src, t, re, *role, timeout)
+		nodes, err = perceive.Find(ctx, src, t, re, *role, *root, timeout)
 	} else {
 		// No recorded source: the app may not be on the a11y bus yet, so choose on every poll.
 		choose := func(ctx context.Context) (perceive.Source, error) { return perceive.Choose(ctx, rec, cl, "auto") }
-		nodes, err = perceive.FindAuto(ctx, choose, t, re, *role, timeout)
+		nodes, err = perceive.FindAuto(ctx, choose, t, re, *role, *root, timeout)
 	}
 	if err != nil {
 		return e.fail(err)

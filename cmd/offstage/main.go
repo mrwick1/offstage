@@ -9,6 +9,9 @@ import (
 )
 
 func main() {
+	if runtimeDirFallback("/run/user") {
+		os.Setenv("OFFSTAGE_XDG_RUNTIME_FALLBACK", "1")
+	}
 	legacyEnv()
 	legacyDirs()
 	os.Exit(cli.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))

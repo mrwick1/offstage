@@ -40,19 +40,23 @@ import (
 	"github.com/hexadecimil/offstage/internal/wl"
 )
 
-const instructions = `offstage ships Bare, its own browser. Use browser_open, browser_snapshot, browser_act and browser_find for browser work. Use browser_ensure_session and browser_save_state for login state, browser_run_steps or browser_run_suite for journeys, and browser_console, browser_network and browser_diagnose to inspect failures. Chrome is not required. Do not fall back to Chrome.
-Task lifecycle (Linux): task_create -> task_launch for a server; pass task_id to screen_create. task_inspect reads resources; task_close stops owned resources. Server launch requires user systemd. Close tasks explicitly.
-Browser sessions are headless by default and need no screen_create. To show the browser, create a cage screen and pass its name as screen to every browser_* call. Use one browser session per cage screen. Close sessions with browser_close, then screen_destroy when done. Do not pass window=true without an offstage screen.
-Native applications: screen_create -> app_launch -> snapshot / act / find -> screen_destroy. Anything graphical you launch for yourself goes inside an offstage screen, never on the human's desktop. Read text with snapshot before taking screenshots. Never change the human's focus, cursor or workspaces. Use desktop_* only for tasks that require the human's own apps.
-Use browser_* for Bare pages; unprefixed snapshot, act and input tools are for native applications. Record visible browser screens with record_start, crop none, and record_stop. Native desktop recording uses target desktop; tell the human first.
-` + reportNote
+const instructions = `offstage ships Bare, its own browser. Never use Chrome.
+browser_* calls are headless by default and need no screen_create. To show the browser, pass a cage screen's name as screen (one session per screen); never window=true. End with browser_close, then screen_destroy.
+Native apps: screen_create -> app_launch -> snapshot/act/find -> screen_destroy; unprefixed snapshot, act and find are not for Bare pages. Launch graphical apps only in an offstage screen, not on the human's desktop. Never change the human's focus, cursor or workspaces; desktop_* only for the human's own apps.
+Servers (Linux): task_create, task_launch, task_id to screen_create, task_close.
+Recording: record_start (crop none), record_stop. Warn the human before desktop recording.
+` + bareLoop + reportNote
+
+// bareLoop teaches the Bare loop. Bare's own initialize text does not reach the agent.
+const bareLoop = `Bare loop: browser_open (unique session), browser_snapshot or browser_find for refs, browser_act with a fresh ref or loc, then check evidence on the page (browser_act expect, browser_read), never the click receipt alone. Read the error and page before you retry a side effect. Refs end at navigation. browser_eval reads only. Report Bare problems with report_issue, area bare: call, result, expected.
+`
 
 // reportNote tells the agent when to file a beta report, on every platform.
-const reportNote = `Beta: when offstage itself misbehaves (an error your arguments did not cause, a success that did not happen, a touch on the human's desktop, cursor or focus, a crash), call report_issue once per problem with the screen. Also call it with type doubt when you were unsure how to use offstage (a tool, an argument, an unclear error or doc), type suggestion when a tool or option would have helped, and type feedback once at the end of a task that used offstage heavily. Never for the app under test, wrong arguments or a guard block. One report per distinct item; do not repeat one you filed this session.`
+const reportNote = `Beta: call report_issue once per problem when offstage misbehaves (an unexplained error, false success, a touch on the human's desktop, cursor or focus, a crash). Type doubt when unsure how to use offstage, suggestion for a missing tool or option, feedback once after heavy use. Never for the app under test, bad arguments or a guard block.`
 
 // Server holds the per-session state.
 type Server struct {
-	bareSessionHints map[string]string
+	bareSessionHints map[string]string // guarded by hintMu
 	cfg              config.Config
 	mu               sync.Mutex // one tool at a time: the Wayland client is single-threaded
 	ctx              *screen.Ctx
@@ -63,6 +67,10 @@ type Server struct {
 	// browsers holds one headless Browser per headless screen instance (tableKey), guarded by mu.
 	browsers map[string]*headless.Browser
 	bare     map[string]*mcp.ClientSession
+	// bareLife, bareSess guard the Bare calls in flight, see server_bare.go. They are guarded by mu.
+	bareLife map[*mcp.ClientSession]*bareLife
+	bareSess map[string]chan struct{}
+	hintMu   sync.Mutex // guards bareSessionHints
 	osf      osfeat.Set // backends that depend on the operating system
 	activity activity   // requests in flight, for the idle restart after a self-update
 }
@@ -115,6 +123,9 @@ func (s *Server) mcpServer() *mcp.Server {
 	text := instructions
 	if goos != "linux" {
 		text = instructionsOffLinux
+	}
+	if goos == "windows" {
+		text += windowsInstructions
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "offstage", Version: version.Version},
 		&mcp.ServerOptions{Instructions: text})
@@ -318,8 +329,8 @@ type createIn struct {
 	TaskID string `json:"task_id,omitempty" jsonschema:"optional Linux task owner; task_close also closes this screen"`
 	Name   string `json:"name,omitempty" jsonschema:"optional screen name matching [a-z0-9-]{1,32}; the configured prefix is added; use the returned screen name in later calls"`
 	Size   string `json:"size,omitempty" jsonschema:"WxH in pixels, default 1280x800 (configurable); keep every side at or below 2000"`
-	Mirror *bool  `json:"mirror,omitempty" jsonschema:"open a mirror window on one of the human's workspaces so they can watch. Leave it out to follow the human's configuration, which is what they want by default. Pass true when they asked to see the work or when showing it is the point, false for a screen they have no reason to watch"`
-	Kind   string `json:"kind,omitempty" jsonschema:"cage: a compositor for native apps and visible Bare sessions. Headless browsing uses browser_open without a screen"`
+	Mirror *bool  `json:"mirror,omitempty" jsonschema:"open a mirror window on one of the human's workspaces so they can watch. On Linux, leave it out to follow the human's configuration. On Windows, the mirror opens only when requested. Pass true when they asked to see the work or when showing it is the point, false for a screen they have no reason to watch"`
+	Kind   string `json:"kind,omitempty" jsonschema:"cage: native apps and visible Bare on Linux. windows-chrome: headed Chrome on a private Windows desktop"`
 }
 
 type mirrorIn struct {
@@ -573,8 +584,9 @@ func addContext[In any](srv *mcp.Server, name, desc string, h func(context.Conte
 
 func (s *Server) register(srv *mcp.Server) {
 	tool(s, srv, "setup", "Install what offstage needs on this machine (cage, ffmpeg, wl-clipboard, and tesseract with its English data for the OCR snapshot) through the package manager. A password dialog opens on the human's screen: tell the human before calling it. Use it when screen_create fails with cage_missing, or when recording, the clipboard or the OCR snapshot fails because ffmpeg, wl-clipboard or tesseract is missing, then retry.", s.setup)
-	tool(s, srv, "screen_create", "Create a virtual screen for yourself: a compositor with an output of its own, invisible to the human's desktop. Returns its name; use it in every other tool. Destroy it when done. Use browser_open without screen for headless Bare browsing. The reply carries mirror_note when there is no mirror window for the human, and why.", s.screenCreate)
+	tool(s, srv, "screen_create", "Create a screen for yourself. Use kind=cage on Linux or kind=windows-chrome for headed Chrome on a private Windows desktop. Returns its name; use it in every other tool. Destroy it when done. Use browser_open without screen for headless Bare browsing. The reply carries mirror_note when there is no mirror window for the human, and why.", s.screenCreate)
 	tool(s, srv, "screen_destroy", "Close a screen you created: its applications, its mirror window and its compositor.", s.screenDestroy)
+	tool(s, srv, "chrome_navigate", "Open a URL in the page on a Windows headed Chrome screen.", s.chromeNavigate)
 	tool(s, srv, "screen_list", "List your screens (or every session's with all=true).", s.screenList)
 	tool(s, srv, "mirror", "Open (open=true, default) or close (open=false) the human's mirror window for a screen, without touching the screen. Use it when the human asks to watch, or to stop showing a screen.", s.mirror)
 	tool(s, srv, "app_launch", "Run a graphical application inside a screen. Returns its pid and, once it appears, its window.", s.appLaunch)
@@ -622,11 +634,19 @@ func (s *Server) screenCreate(in createIn) (*mcp.CallToolResult, error) {
 			return nil, fmt.Errorf("size must be WxH, got %q", in.Size)
 		}
 	}
-	if in.Kind != "" && in.Kind != screen.KindCage {
-		return nil, fmt.Errorf("kind must be cage; headless browsing uses browser_open without screen")
-	}
 	opts := screen.CreateOptions{Name: in.Name, Width: w, Height: h, Mirror: in.Mirror, Owner: session.Current().Owner()}
-	rec, err := screen.Create(c, opts)
+	var rec *registry.Screen
+	switch {
+	case goos == "windows" && in.Kind == "windows-chrome":
+		if in.TaskID != "" {
+			return nil, fmt.Errorf("task_id is available only on Linux")
+		}
+		rec, err = s.createHeaded(c, opts)
+	case goos == "linux" && (in.Kind == "" || in.Kind == screen.KindCage):
+		rec, err = screen.Create(c, opts)
+	default:
+		return nil, fmt.Errorf("use kind=cage on Linux or kind=windows-chrome on Windows; headless Bare browsing uses browser_open")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -637,6 +657,10 @@ func (s *Server) screenCreate(in createIn) (*mcp.CallToolResult, error) {
 		"screen": rec.Name, "width": rec.Width, "height": rec.Height,
 		"workspace_mirror": rec.WorkspaceMirror, "renderer": rec.Renderer,
 		"note": "coordinates are screen pixels; call screen_destroy when done",
+	}
+	if rec.Headed {
+		out["kind"] = "windows-chrome"
+		out["note"] = "coordinates are page pixels; call screen_destroy when done"
 	}
 	if rec.MirrorNote != "" {
 		out["mirror_note"] = rec.MirrorNote
@@ -666,9 +690,9 @@ func (s *Server) screenDestroy(in screenIn) (*mcp.CallToolResult, error) {
 	s.dropDevtools(rec)
 	s.dropBrowser(rec)
 	if b := s.bare[tableKey(rec)]; b != nil {
-		_ = b.Close()
+		s.closeClient(b)
 		delete(s.bare, tableKey(rec))
-		delete(s.bareSessionHints, tableKey(rec))
+		s.setHint(tableKey(rec), "")
 	}
 	if err := screen.Destroy(s.ctx, rec); err != nil {
 		return nil, err
@@ -700,7 +724,11 @@ func (s *Server) screenList(in listIn) (*mcp.CallToolResult, error) {
 			continue
 		}
 		hb, _ := registry.Heartbeat(r.Name)
-		rows = append(rows, row{r.Name, r.Width, r.Height, r.State, r.Kind, mine, session.IsAlive(r.Owner, hb, s.cfg.SessionGrace), r.WorkspaceMirror, r.CreatedAt.Format(time.RFC3339)})
+		kind := r.Kind
+		if r.Headed {
+			kind = "windows-chrome"
+		}
+		rows = append(rows, row{r.Name, r.Width, r.Height, r.State, kind, mine, session.IsAlive(r.Owner, hb, s.cfg.SessionGrace), r.WorkspaceMirror, r.CreatedAt.Format(time.RFC3339)})
 	}
 	return textResult(rows), nil
 }
