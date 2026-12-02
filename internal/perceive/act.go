@@ -16,7 +16,7 @@ import (
 // Timings of Act and Find. They are variables only so that tests can shrink them.
 var (
 	settlePoll       = 100 * time.Millisecond
-	settleQuiet      = 300 * time.Millisecond
+	settleQuiet      = 150 * time.Millisecond
 	settleFirstQuiet = time.Second // quiet before the first change: a navigation commits late
 	settleTimeout    = 3 * time.Second
 	findPoll         = 250 * time.Millisecond
@@ -368,19 +368,23 @@ func resolve(old Node, fresh, filtered []Node) (Node, error) {
 	return ReResolve(old, filtered)
 }
 
-// settle reads the nodes every settlePoll until they have not changed for
+// settle reads the nodes every settlePoll, measured from the start of one
+// read to the start of the next, until the tree has not changed for
 // settleFirstQuiet (no change seen yet) or settleQuiet (after a change), or
-// until settleTimeout. A timeout returns the last read.
+// until settleTimeout. The quiet time counts from the start of the last read
+// that saw a change. A timeout returns the last read.
 func settle(ctx context.Context, src Source, m Mode, prev []Node) ([]Node, error) {
 	start := time.Now()
 	changed := start
 	quiet := settleFirstQuiet
-	for {
+	for next := start; ; {
+		next = next.Add(settlePoll)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(settlePoll):
+		case <-time.After(time.Until(next)):
 		}
+		readAt := time.Now()
 		nodes, err := src.Nodes(ctx)
 		switch {
 		case isStale(err):
@@ -390,7 +394,7 @@ func settle(ctx context.Context, src Source, m Mode, prev []Node) ([]Node, error
 		default:
 			cur := Filter(nodes, m, "")
 			if !DiffNodes(prev, cur).Empty() {
-				changed = time.Now()
+				changed = readAt
 				quiet = settleQuiet
 			}
 			prev = cur
