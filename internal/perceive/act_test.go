@@ -1030,3 +1030,46 @@ func TestActRevealErrorPressFallback(t *testing.T) {
 		t.Fatalf("input %v, pressed %v", in.calls, src.pressed)
 	}
 }
+
+// slowSource fails its first reads with err, as a CDP read does while the
+// page navigates, then reads nodes.
+type slowSource struct {
+	fakeSource
+	fails int
+	err   error
+}
+
+func (f *slowSource) Nodes(ctx context.Context) ([]Node, error) {
+	if f.fails > 0 {
+		f.fails--
+		return nil, f.err
+	}
+	return f.fakeSource.Nodes(ctx)
+}
+
+// TestFindWaitsOutSlowPage: a CDP call that timed out while the page loads
+// must not end a find that still has time left.
+func TestFindWaitsOutSlowPage(t *testing.T) {
+	fastTiming(t)
+	slow := unreachable(fmt.Errorf("Runtime.evaluate: %w", context.DeadlineExceeded))
+	src := &slowSource{fakeSource{name: "cdp", reads: [][]Node{{button("k1", "Arrived", 1, 1)}}}, 2, slow}
+	got, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("Arrived"), "", 2*time.Second)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	choose := func(context.Context) (Source, error) { return src, nil }
+	src.fails = 2
+	got, err = FindAuto(context.Background(), choose, NewTable(), regexp.MustCompile("Arrived"), "", 2*time.Second)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("auto: got %+v, %v", got, err)
+	}
+	// Without a wait, or when the port is gone, the error comes back at once.
+	src.fails = 1
+	if _, err := Find(context.Background(), src, NewTable(), regexp.MustCompile("Arrived"), "", 0); !errors.Is(err, slow) || !strings.Contains(err.Error(), "did not answer") {
+		t.Fatalf("got %v, want the slow-page error", err)
+	}
+	gone := &slowSource{fakeSource{name: "cdp", reads: [][]Node{{button("k1", "Arrived", 1, 1)}}}, 1, unreachable(errors.New("connection refused"))}
+	if _, err := Find(context.Background(), gone, NewTable(), regexp.MustCompile("Arrived"), "", 2*time.Second); err == nil {
+		t.Fatal("a closed port must fail at once")
+	}
+}

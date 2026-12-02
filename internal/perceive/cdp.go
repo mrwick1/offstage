@@ -21,6 +21,10 @@ import (
 
 const cdpHint = "the DevTools port is closed; snapshot falls back to AT-SPI or OCR"
 
+// cdpSlowHint is the hint for a CDP call that timed out: the port is open,
+// but the page is busy, for example while it navigates.
+const cdpSlowHint = "the page did not answer in time; it may still be loading, try again"
+
 // cdpTargetTypes are the targets that hold a document.
 var cdpTargetTypes = []string{"page", "iframe", "webview"}
 
@@ -102,7 +106,16 @@ func unreachable(err error) error {
 	if errors.As(err, &se) {
 		return err
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return screen.Errf(screen.CodeCDP, cdpSlowHint, "%v", err)
+	}
 	return screen.Errf(screen.CodeCDP, cdpHint, "%v", err)
+}
+
+// slowPage reports whether err is a CDP call that timed out on a busy page.
+func slowPage(err error) bool {
+	var se *screen.Error
+	return errors.As(err, &se) && se.Code == screen.CodeCDP && se.Hint == cdpSlowHint
 }
 
 // staleErr is the error for a node or frame that the browser no longer has.
