@@ -238,8 +238,8 @@ func TestGuardRejects(t *testing.T) {
 }
 
 func TestToolsProfile(t *testing.T) {
-	if got := Default().Tools; got != "all" {
-		t.Errorf("default tools = %q, want all", got)
+	if got := Default().Tools; got != "core" {
+		t.Errorf("default tools = %q, want core", got)
 	}
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -247,15 +247,15 @@ func TestToolsProfile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("tools = \"core\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("tools = \"all\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("OFFSTAGE_TOOLS", "")
-	if cfg, err := Load(); err != nil || cfg.Tools != "core" {
+	if cfg, err := Load(); err != nil || cfg.Tools != "all" {
 		t.Errorf("file: tools = %q, err = %v", cfg.Tools, err)
 	}
-	t.Setenv("OFFSTAGE_TOOLS", "ALL")
-	if cfg, err := Load(); err != nil || cfg.Tools != "all" {
+	t.Setenv("OFFSTAGE_TOOLS", "CORE")
+	if cfg, err := Load(); err != nil || cfg.Tools != "core" {
 		t.Errorf("env wins: tools = %q, err = %v", cfg.Tools, err)
 	}
 	t.Setenv("OFFSTAGE_TOOLS", "min")
