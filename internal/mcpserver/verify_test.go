@@ -120,7 +120,7 @@ func TestVerdictReachesAuditLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text(res), "verify: CONFIRMED (changed 4.2%") {
+	if !strings.Contains(text(res), "\nverify: CONFIRMED (changed 4.2%") {
 		t.Fatalf("result lacks the verdict line: %q", text(res))
 	}
 	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "probe", Arguments: map[string]any{"verify": false}}); err != nil {

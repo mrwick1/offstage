@@ -1,6 +1,10 @@
 package mcpserver
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
 
 func TestBareReportFailureIsToolError(t *testing.T) {
 	for _, value := range []string{"FAILED not_found: no element matches text=Ready", `{"ok":false,"failure":{"kind":"not_found"}}`} {
@@ -51,5 +55,20 @@ func TestBareActDiffReachesStructuredContent(t *testing.T) {
 	normalizeBareResult("act", r)
 	if r.StructuredContent.(map[string]any)["text"] != "kept" {
 		t.Fatal("an existing text field was replaced")
+	}
+}
+
+func TestBareActDropsJSONCopyBlock(t *testing.T) {
+	receipt := "clicked button \"Save\""
+	r := plain(receipt)
+	r.Content = append(r.Content, &mcp.TextContent{Text: `{"action_status":"completed","verification":"passed"}`})
+	r.StructuredContent = map[string]any{"action_status": "completed", "verification": "passed"}
+	normalizeBareResult("act", r)
+	if len(r.Content) != 1 || textResultText(r) != receipt {
+		t.Fatalf("content: %v", r.Content)
+	}
+	sc := r.StructuredContent.(map[string]any)
+	if sc["action_status"] != "completed" || sc["text"] != receipt {
+		t.Fatalf("structured content: %v", sc)
 	}
 }

@@ -218,7 +218,7 @@ func noteVerdict(res *mcp.CallToolResult, v *perceive.Verification) {
 		return
 	}
 	sense, _ := json.Marshal(map[string]any{"sense": v.Sense})
-	res.Content = append(res.Content, &mcp.TextContent{Text: fmt.Sprintf("%s\n%s", v, sense)})
+	res.Content = append(res.Content, &mcp.TextContent{Text: fmt.Sprintf("\n%s\n%s", v, sense)})
 	verdicts.Store(res, v)
 }
 
