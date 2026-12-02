@@ -31,6 +31,8 @@ type SnapOpts struct {
 	Mode     Mode
 	RootRef  string
 	MaxNodes int // 0 means 300
+	// HeaderExtra is appended to the header line.
+	HeaderExtra string
 }
 
 // ActOp is one action on a ref.
@@ -85,7 +87,28 @@ func Snapshot(ctx context.Context, src Source, t *Table, o SnapOpts) (string, []
 	capped := filtered[:min(limit, len(filtered))]
 	t.Assign(capped)
 	t.SetSource(src.Name())
-	return Render(Header{Source: src.Name(), Nodes: len(capped), Truncated: len(filtered) > limit}, capped), capped, nil
+	return Render(Header{Source: src.Name(), Nodes: len(capped), Truncated: len(filtered) > limit, Extra: o.HeaderExtra}, capped), capped, nil
+}
+
+// SnapshotRev is Snapshot with a revision. The first line is "rev: N". N
+// counts the snapshots of the table. With since > 0 and since equal to the
+// last kept revision, read with the same mode, root and cap, the reply is the
+// diff against that outline. Any other since gets "since: unknown rev, full
+// outline" and the full outline.
+func SnapshotRev(ctx context.Context, src Source, t *Table, o SnapOpts, since int) (string, error) {
+	prev, known := t.outlineSince(since, o)
+	out, nodes, err := Snapshot(ctx, src, t, o)
+	if err != nil {
+		return "", err
+	}
+	rev := t.keepOutline(nodes, o)
+	switch {
+	case since == 0:
+		return fmt.Sprintf("rev: %d\n%s", rev, out), nil
+	case !known:
+		return fmt.Sprintf("rev: %d\nsince: unknown rev, full outline\n%s", rev, out), nil
+	}
+	return fmt.Sprintf("rev: %d\n%s", rev, DiffNodes(prev, nodes).Cap(0)), nil
 }
 
 // inputter sends pointer and keyboard input. Tests replace the wl.Client.

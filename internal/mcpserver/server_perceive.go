@@ -24,6 +24,7 @@ type snapIn struct {
 	MaxNodes int    `json:"max_nodes,omitempty" jsonschema:"max elements, default 300"`
 	Source   string `json:"source,omitempty" jsonschema:"auto (default), cdp, atspi, ocr, or uia (windows-apps)"`
 	Window   string `json:"window,omitempty" jsonschema:"screen desktop: window address; default all windows on visible workspaces"`
+	Since    int    `json:"since,omitempty" jsonschema:"rev of an earlier snapshot: return only what changed since"`
 }
 
 type actIn struct {
@@ -38,6 +39,7 @@ type actIn struct {
 	Window          string   `json:"window,omitempty" jsonschema:"screen desktop: window of the snapshot"`
 	Verify          *bool    `json:"verify,omitempty" jsonschema:"see act"`
 	MaxChanges      int      `json:"max_changes,omitempty" jsonschema:"max added and max removed diff lines, each (default 50; negative all); the rest is +N more"`
+	Expect          string   `json:"expect,omitempty" jsonschema:"check lines run after the action: LOC CHECK, e.g. role=button name=\"Save\" enabled; checks: visible hidden enabled disabled checked unchecked focused count N text= value~"`
 }
 
 type findIn struct {
@@ -177,7 +179,7 @@ func (s *Server) snapshot(in snapIn) (*mcp.CallToolResult, error) {
 	}
 	var src perceive.Source
 	var t *perceive.Table
-	var addrs []string
+	var extra string
 	if desktop.IsDesktop(in.Screen) {
 		conn, target, err := s.desktopTarget(in.Window)
 		if err != nil {
@@ -188,26 +190,34 @@ func (s *Server) snapshot(in snapIn) (*mcp.CallToolResult, error) {
 			return nil, err
 		}
 		t = s.tableAt(desktopKey(in.Window))
-		addrs = []string{}
+		addrs := []string{}
 		for _, w := range target.Windows {
 			addrs = append(addrs, w.Address)
 		}
+		extra = "windows=" + strings.Join(addrs, ",") // the header lists the desktop windows read
 	} else if _, src, t, _, err = s.source(ctx, in.Screen, want); err != nil {
 		return nil, err
 	}
 	defer src.Close()
-	out, _, err := perceive.Snapshot(ctx, src, t, perceive.SnapOpts{Mode: m, RootRef: in.Root, MaxNodes: in.MaxNodes})
+	out, err := perceive.SnapshotRev(ctx, src, t, perceive.SnapOpts{Mode: m, RootRef: in.Root, MaxNodes: in.MaxNodes, HeaderExtra: extra}, in.Since)
 	if err != nil {
 		return nil, err
 	}
-	if addrs != nil { // the header lists the desktop windows read
-		head, rest, ok := strings.Cut(out, "\n")
-		out = head + " windows=" + strings.Join(addrs, ",")
-		if ok {
-			out += "\n" + rest
-		}
-	}
 	return plain(out), nil
+}
+
+// applyExpect reads the screen once more and adds the expect report to res.
+// A failed line sets isError, yet the action has run: the report says so.
+func applyExpect(ctx context.Context, res *mcp.CallToolResult, src perceive.Source, t *perceive.Table, lines []perceive.ExpectLine) {
+	if len(lines) == 0 {
+		return
+	}
+	report, ok := perceive.CheckExpect(ctx, src, t, lines)
+	if !ok {
+		res.IsError = true
+		report += "\nthe action ran; look at the screen before you retry"
+	}
+	res.Content = append(res.Content, &mcp.TextContent{Text: "\n" + report})
 }
 
 func (s *Server) act(in actIn) (*mcp.CallToolResult, error) {
@@ -223,6 +233,10 @@ func (s *Server) actContext(parent context.Context, in actIn) (*mcp.CallToolResu
 	if !perceive.ValidOp(in.Op) {
 		return nil, fmt.Errorf("unknown op %q (click, double_click, type, key, hover, scroll)", in.Op)
 	}
+	lines, err := perceive.ParseExpect(in.Expect)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(parent, perceiveTimeout)
 	defer cancel()
 	op := perceive.ActOp{Ref: in.Ref, Op: in.Op, Text: in.Text, Keys: in.Keys, Direction: in.Direction, MaxChanges: in.MaxChanges}
@@ -230,7 +244,7 @@ func (s *Server) actContext(parent context.Context, in actIn) (*mcp.CallToolResu
 		return nil, err
 	}
 	if desktop.IsDesktop(in.Screen) {
-		return s.desktopAct(ctx, in, op)
+		return s.desktopAct(ctx, in, op, lines)
 	}
 	cl, src, t, rec, err := s.source(ctx, in.Screen, "")
 	if err != nil {
@@ -256,11 +270,12 @@ func (s *Server) actContext(parent context.Context, in actIn) (*mcp.CallToolResu
 		}
 		res.Content = append(res.Content, shot.Content...)
 	}
+	applyExpect(ctx, res, src, t, lines)
 	return res, nil
 }
 
 // desktopAct acts on a desktop window with the source of the table's last read.
-func (s *Server) desktopAct(ctx context.Context, in actIn, op perceive.ActOp) (*mcp.CallToolResult, error) {
+func (s *Server) desktopAct(ctx context.Context, in actIn, op perceive.ActOp, lines []perceive.ExpectLine) (*mcp.CallToolResult, error) {
 	d, err := s.desktop()
 	if err != nil {
 		return nil, err
@@ -294,6 +309,7 @@ func (s *Server) desktopAct(ctx context.Context, in actIn, op perceive.ActOp) (*
 		}
 		res.Content = append(res.Content, shot.Content...)
 	}
+	applyExpect(ctx, res, src, t, lines)
 	return res, nil
 }
 
