@@ -44,7 +44,7 @@ internal/mcpserver    the MCP server
                         server_watch.go (watch), server_clip.go (read_selection)
 internal/cli          the command line
 bin/, hooks/, skills/, .mcp.json, .claude-plugin/   the plugin
-install.sh, .github/  the installer and the release workflow
+install.sh            the installer; tools/release-local.sh builds releases
 tests/vm/             the VM test suite
 ```
 
