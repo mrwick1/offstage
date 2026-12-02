@@ -29,3 +29,16 @@ func TestInstructionsTeachTheBareLoop(t *testing.T) {
 		}
 	}
 }
+
+// Some hosts copy the instructions into every tool description, so each character costs once per tool.
+func TestInstructionsStayShort(t *testing.T) {
+	for name, text := range map[string]string{
+		"linux":     instructions,
+		"off linux": instructionsOffLinux,
+		"windows":   instructionsOffLinux + windowsInstructions,
+	} {
+		if n := len(text); n > 1500 {
+			t.Errorf("%s instructions are %d chars; the limit is 1500", name, n)
+		}
+	}
+}

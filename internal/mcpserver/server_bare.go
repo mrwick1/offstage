@@ -36,7 +36,7 @@ func (s *Server) registerBare(ctx context.Context, srv *mcp.Server) error {
 		original := t.Name
 		copy := *t
 		copy.Name = "browser_" + original
-		copy.Description = "Bare browser. Use browser_* tools for this session. With screen, the browser runs inside that owned offstage screen; without screen it runs headlessly. " + t.Description
+		copy.Description = t.Description
 		raw, err := json.Marshal(t.InputSchema)
 		if err != nil {
 			s.closeBare()

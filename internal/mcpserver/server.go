@@ -40,19 +40,19 @@ import (
 	"github.com/hexadecimil/offstage/internal/wl"
 )
 
-const instructions = `offstage ships Bare, its own browser. Use browser_open, browser_snapshot, browser_act and browser_find for browser work. Use browser_ensure_session and browser_save_state for login state, browser_run_steps or browser_run_suite for journeys, and browser_console, browser_network and browser_diagnose to inspect failures. Chrome is not required. Do not fall back to Chrome.
-Task lifecycle (Linux): task_create -> task_launch for a server; pass task_id to screen_create. task_inspect reads resources; task_close stops owned resources. Server launch requires user systemd. Close tasks explicitly.
-Browser sessions are headless by default and need no screen_create. To show the browser, create a cage screen and pass its name as screen to every browser_* call. Use one browser session per cage screen. Close sessions with browser_close, then screen_destroy when done. Do not pass window=true without an offstage screen.
-Native applications: screen_create -> app_launch -> snapshot / act / find -> screen_destroy. Anything graphical you launch for yourself goes inside an offstage screen, never on the human's desktop. Read text with snapshot before taking screenshots. Never change the human's focus, cursor or workspaces. Use desktop_* only for tasks that require the human's own apps.
-Use browser_* for Bare pages; unprefixed snapshot, act and input tools are for native applications. Record visible browser screens with record_start, crop none, and record_stop. Native desktop recording uses target desktop; tell the human first.
+const instructions = `offstage ships Bare, its own browser. Never use Chrome.
+browser_* calls are headless by default and need no screen_create. To show the browser, pass a cage screen's name as screen (one session per screen); never window=true. End with browser_close, then screen_destroy.
+Native apps: screen_create -> app_launch -> snapshot/act/find -> screen_destroy; unprefixed snapshot, act and find are not for Bare pages. Launch graphical apps only in an offstage screen, not on the human's desktop. Never change the human's focus, cursor or workspaces; desktop_* only for the human's own apps.
+Servers (Linux): task_create, task_launch, task_id to screen_create, task_close.
+Recording: record_start (crop none), record_stop. Warn the human before desktop recording.
 ` + bareLoop + reportNote
 
 // bareLoop teaches the Bare loop. Bare's own initialize text does not reach the agent.
-const bareLoop = `Bare loop: browser_open a URL with a unique session; browser_snapshot or browser_find to get refs; browser_act with a fresh ref or a loc such as label="Email"; then check evidence on the page (browser_act expect, browser_step expect, browser_read, browser_links, browser_screenshot), never the click receipt alone. On a failure read the error and the page before you retry a side effect. Refs end at navigation; browser_act type replaces a field's text; a dialog that browser_act opens is accepted unless dialog=dismiss; a tab the page opens is session NAME~2. Use browser_eval to read, not to click or type. Call browser_ensure_session only for a logged-in journey; a public page needs only browser_open. Report a Bare problem with report_issue, area bare: the tool call, the result and the expected result.
+const bareLoop = `Bare loop: browser_open (unique session), browser_snapshot or browser_find for refs, browser_act with a fresh ref or loc, then check evidence on the page (browser_act expect, browser_read), never the click receipt alone. Read the error and page before you retry a side effect. Refs end at navigation. browser_eval reads only. Report Bare problems with report_issue, area bare: call, result, expected.
 `
 
 // reportNote tells the agent when to file a beta report, on every platform.
-const reportNote = `Beta: when offstage itself misbehaves (an error your arguments did not cause, a success that did not happen, a touch on the human's desktop, cursor or focus, a crash), call report_issue once per problem with the screen. Also call it with type doubt when you were unsure how to use offstage (a tool, an argument, an unclear error or doc), type suggestion when a tool or option would have helped, and type feedback once at the end of a task that used offstage heavily. Never for the app under test, wrong arguments or a guard block. One report per distinct item; do not repeat one you filed this session.`
+const reportNote = `Beta: call report_issue once per problem when offstage misbehaves (an unexplained error, false success, a touch on the human's desktop, cursor or focus, a crash). Type doubt when unsure how to use offstage, suggestion for a missing tool or option, feedback once after heavy use. Never for the app under test, bad arguments or a guard block.`
 
 // Server holds the per-session state.
 type Server struct {
