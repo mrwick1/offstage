@@ -619,6 +619,7 @@ func (s *Server) register(srv *mcp.Server) {
 	s.registerFork(srv)
 	s.registerPerceive(srv)
 	s.registerReport(srv)
+	s.registerSaveTest(srv)
 	s.registerWatch(srv)
 	s.registerTasks(srv)
 	s.registerConditions(srv)

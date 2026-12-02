@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/hexadecimil/offstage/internal/report"
 )
 
 func TestReadTraceTakesZipQueueDirAndFile(t *testing.T) {
@@ -74,7 +76,7 @@ fill label="Name" "${TEXT_3}"
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := bareSteps(j, ""); got != want {
+		if got := report.BareSteps(j, ""); got != want {
 			t.Errorf("%s:\n%s\nwant:\n%s", in, got, want)
 		}
 	}
