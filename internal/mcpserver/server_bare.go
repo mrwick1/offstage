@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -322,10 +323,37 @@ func normalizeBareResult(name string, result *mcp.CallToolResult) {
 	if known && result.StructuredContent == nil {
 		// Some MCP clients show only the structured content, so it carries the receipt text too.
 		result.StructuredContent = map[string]any{"ok": !failed, "result_source": "bare_report", "text": text}
-	} else if sc, ok := result.StructuredContent.(map[string]any); ok && text != "" && sc["text"] == nil {
+	} else if sc, ok := result.StructuredContent.(map[string]any); ok {
+		dropJSONCopy(result, sc)
+	}
+	if sc, ok := result.StructuredContent.(map[string]any); ok && text != "" && sc["text"] == nil {
 		// Bare's act sends a status object; the receipt and diff are only in the text block.
 		sc["text"] = text
 	}
+}
+
+// dropJSONCopy removes the text blocks after the first that only repeat the
+// structured content as JSON. The receipt block stays.
+func dropJSONCopy(res *mcp.CallToolResult, sc map[string]any) {
+	raw, err := json.Marshal(sc)
+	if err != nil {
+		return
+	}
+	var want any
+	if json.Unmarshal(raw, &want) != nil {
+		return
+	}
+	kept := res.Content[:0]
+	for i, c := range res.Content {
+		if t, ok := c.(*mcp.TextContent); ok && i > 0 {
+			var got any
+			if json.Unmarshal([]byte(t.Text), &got) == nil && reflect.DeepEqual(got, want) {
+				continue
+			}
+		}
+		kept = append(kept, c)
+	}
+	res.Content = kept
 }
 
 func textResultText(res *mcp.CallToolResult) string {
