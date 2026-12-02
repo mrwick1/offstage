@@ -86,6 +86,7 @@ func TestApplyRejects(t *testing.T) {
 		`[lifecycle]` + "\n" + `safety_timer = "10s"`:  "below 1m",
 		`[cage]` + "\n" + `renderer = "vulkan"`:        "not auto, gles or pixman",
 		`screen = 3`:                                   "",
+		`tools = "min"`:                                "not all or core",
 	}
 	for text, want := range cases {
 		cfg := Default()
@@ -233,5 +234,32 @@ func TestGuardRejects(t *testing.T) {
 		if err := Apply(&cfg, text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", text, err, want)
 		}
+	}
+}
+
+func TestToolsProfile(t *testing.T) {
+	if got := Default().Tools; got != "all" {
+		t.Errorf("default tools = %q, want all", got)
+	}
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	path := filepath.Join(dir, "offstage", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("tools = \"core\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OFFSTAGE_TOOLS", "")
+	if cfg, err := Load(); err != nil || cfg.Tools != "core" {
+		t.Errorf("file: tools = %q, err = %v", cfg.Tools, err)
+	}
+	t.Setenv("OFFSTAGE_TOOLS", "ALL")
+	if cfg, err := Load(); err != nil || cfg.Tools != "all" {
+		t.Errorf("env wins: tools = %q, err = %v", cfg.Tools, err)
+	}
+	t.Setenv("OFFSTAGE_TOOLS", "min")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "not all or core") {
+		t.Errorf("bad env: err = %v", err)
 	}
 }
