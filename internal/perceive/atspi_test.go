@@ -463,3 +463,18 @@ func TestInsertArgs(t *testing.T) {
 		t.Fatalf("no Text properties: %v, want unsupported_input", actErr("k", err, ""))
 	}
 }
+
+func TestATSPIValueDescLabel(t *testing.T) {
+	slider := obj("/s", "slider", "Volume", [4]int{0, 0, 100, 10})
+	slider.Value, slider.Range = "40", "0..100"
+	slider.Desc = "Master volume"
+	entry := obj("/e", "entry", "", [4]int{0, 20, 100, 10}, "editable")
+	entry.Label = "Email"
+	n := nodesOf(t, &fakeTree{objs: []accessible{slider, entry}}, 1)
+	if n[0].Value != "40" || n[0].Range != "0..100" || n[0].Desc != "Master volume" {
+		t.Errorf("slider: %+v", n[0])
+	}
+	if n[1].Name != "Email" {
+		t.Errorf("entry name %q, want Email", n[1].Name)
+	}
+}
