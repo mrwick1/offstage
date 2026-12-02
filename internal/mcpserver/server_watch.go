@@ -17,14 +17,14 @@ import (
 
 type watchIn struct {
 	Screen       string `json:"screen,omitempty"`
-	Seconds      int    `json:"seconds,omitempty" jsonschema:"how long to watch, default 5, max 30"`
-	FPS          int    `json:"fps,omitempty" jsonschema:"frames per second, default 1, max 4"`
-	ExpectChange bool   `json:"expect_change,omitempty" jsonschema:"set true when the screen should be changing: a screen that never changes then returns frozen"`
-	Path         string `json:"path,omitempty" jsonschema:"directory to write every frame to as PNG; without it the result holds three thumbnails (first, middle, last)"`
+	Seconds      int    `json:"seconds,omitempty" jsonschema:"default 5, max 30"`
+	FPS          int    `json:"fps,omitempty" jsonschema:"default 1, max 4"`
+	ExpectChange bool   `json:"expect_change,omitempty" jsonschema:"true when the screen should change; no change returns frozen"`
+	Path         string `json:"path,omitempty" jsonschema:"directory for PNG frames; without it: three thumbnails (first, middle, last)"`
 }
 
 func (s *Server) registerWatch(srv *mcp.Server) {
-	tool(s, srv, "watch", "Sample a screen for a few seconds and return a verdict: stable (nothing changes), jitter (most frames change, for example a spinner) or frozen (nothing changes although expect_change is true), with the per-frame change ratios. Agent screens only.", s.watch)
+	tool(s, srv, "watch", "Sample an agent screen and return stable, jitter (most frames change, e.g. a spinner) or frozen (no change although expect_change is true), with per-frame change ratios.", s.watch)
 }
 
 // watchParams returns the frame count and the interval for in.
