@@ -468,53 +468,131 @@ func (d *dbusTree) Walk(ctx context.Context, pids []int) ([]accessible, error) {
 		return nil, err
 	}
 	var out []accessible
+	for _, app := range apps {
+		objs, err := walkApp(ctx, app, maxObjects-len(out), walkWorkers, d.read)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, objs...)
+	}
+	return out, nil
+}
+
+// walkWorkers bounds the concurrent object reads of one Walk.
+const walkWorkers = 8
+
+type readResult struct {
+	o    accessible
+	kids []atspiRef
+	err  error
+}
+
+// walkApp lists up to limit showing objects of app in preorder, as a serial
+// walk would. It prefetches level by level with up to workers reads at once
+// into a cache; the preorder pass takes each object from the cache and reads
+// it when it is missing (the prefetch stops at limit reads).
+func walkApp(ctx context.Context, app atspiApp, limit, workers int,
+	read func(context.Context, atspiRef, int) (accessible, []atspiRef, error)) ([]accessible, error) {
+	cache := map[atspiRef]readResult{}
+	for frontier, reads := []atspiRef{app.root}, 0; len(frontier) > 0 && reads < limit; {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		frontier = frontier[:min(len(frontier), limit-reads)]
+		res := make([]readResult, len(frontier))
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, workers)
+		for i, r := range frontier {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer func() { <-sem; wg.Done() }()
+				res[i].o, res[i].kids, res[i].err = read(ctx, r, app.pid)
+			}()
+		}
+		wg.Wait()
+		reads += len(frontier)
+		var next []atspiRef
+		for i, r := range frontier {
+			cache[r] = res[i]
+			if res[i].err != nil || !showing(res[i].o) {
+				continue
+			}
+			for _, k := range res[i].kids {
+				// ponytail: a child on another bus is another process; the PID check covers only this bus.
+				if _, seen := cache[k]; !seen && k.Bus == app.root.Bus {
+					next = append(next, k)
+				}
+			}
+		}
+		frontier = next
+	}
+	var out []accessible
 	type item struct {
 		ref    atspiRef
 		parent string
 	}
-	for _, app := range apps {
-		stack := []item{{app.root, ""}}
-		for len(stack) > 0 && len(out) < maxObjects {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			it := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			o, kids, err := d.read(ctx, it.ref, app.pid)
-			if err != nil {
-				continue // ponytail: an object that vanished mid-walk is skipped with its subtree.
-			}
-			if !showing(o) {
-				continue // its subtree is not showing either
-			}
-			o.Parent = it.parent
-			out = append(out, o)
-			for i := len(kids) - 1; i >= 0; i-- {
-				// ponytail: a child on another bus is another process; the PID check covers only this bus.
-				if kids[i].Bus == app.root.Bus {
-					stack = append(stack, item{kids[i], string(it.ref.Path)})
-				}
+	stack := []item{{app.root, ""}}
+	for len(stack) > 0 && len(out) < limit {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		it := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		r, ok := cache[it.ref]
+		if !ok {
+			r.o, r.kids, r.err = read(ctx, it.ref, app.pid)
+		}
+		if r.err != nil {
+			continue // ponytail: an object that vanished mid-walk is skipped with its subtree.
+		}
+		if !showing(r.o) {
+			continue // its subtree is not showing either
+		}
+		r.o.Parent = it.parent
+		out = append(out, r.o)
+		for i := len(r.kids) - 1; i >= 0; i-- {
+			if r.kids[i].Bus == app.root.Bus {
+				stack = append(stack, item{r.kids[i], string(it.ref.Path)})
 			}
 		}
 	}
 	return out, nil
 }
 
-// read reads one object and lists its children.
+// start sends a call without waiting for the answer. The caller waits for
+// c.Done and must call cancel afterwards.
+func (d *dbusTree) start(ctx context.Context, bus, path, method string, args ...any) (c *dbus.Call, cancel context.CancelFunc) {
+	ctx, cancel = context.WithTimeout(ctx, callTimeout)
+	return d.conn.Object(bus, dbus.ObjectPath(path)).GoWithContext(ctx, method, 0, make(chan *dbus.Call, 1), args...), cancel
+}
+
+// read reads one object and lists its children. It sends the five reads
+// together: the application answers them in order, and the bus carries the
+// next request while it works on the last.
 func (d *dbusTree) read(ctx context.Context, r atspiRef, pid int) (accessible, []atspiRef, error) {
 	const acc = "org.a11y.atspi.Accessible"
 	bus, path := r.Bus, string(r.Path)
 	o := accessible{Bus: bus, Path: path, PID: pid}
-	if err := d.call(ctx, bus, path, acc+".GetRoleName", &o.Role); err != nil {
+	role, c1 := d.start(ctx, bus, path, acc+".GetRoleName")
+	props, c2 := d.start(ctx, bus, path, "org.freedesktop.DBus.Properties.GetAll", acc)
+	state, c3 := d.start(ctx, bus, path, acc+".GetState")
+	ext, c4 := d.start(ctx, bus, path, "org.a11y.atspi.Component.GetExtents", uint32(coordWindow))
+	kids, c5 := d.start(ctx, bus, path, acc+".GetChildren")
+	defer func() { c1(); c2(); c3(); c4(); c5() }()
+	for _, c := range []*dbus.Call{role, props, state, ext, kids} {
+		<-c.Done
+	}
+	if err := role.Store(&o.Role); err != nil {
 		return o, nil, err
 	}
-	var props map[string]dbus.Variant
-	if d.call(ctx, bus, path, "org.freedesktop.DBus.Properties.GetAll", &props, acc) == nil {
-		o.Name, _ = props["Name"].Value().(string)
-		o.Desc, _ = props["Description"].Value().(string)
+	var pv map[string]dbus.Variant
+	if props.Store(&pv) == nil {
+		o.Name, _ = pv["Name"].Value().(string)
+		o.Desc, _ = pv["Description"].Value().(string)
 	}
 	var st []uint32
-	if d.call(ctx, bus, path, acc+".GetState", &st) != nil {
+	if state.Store(&st) != nil {
 		o.NoStates = true
 	} else {
 		for _, b := range stateBits {
@@ -523,14 +601,14 @@ func (d *dbusTree) read(ctx context.Context, r atspiRef, pid int) (accessible, [
 			}
 		}
 	}
-	var ext struct{ X, Y, W, H int32 }
-	if d.call(ctx, bus, path, "org.a11y.atspi.Component.GetExtents", &ext, uint32(coordWindow)) == nil {
-		o.Extents = [4]int{int(ext.X), int(ext.Y), int(ext.W), int(ext.H)}
+	var e struct{ X, Y, W, H int32 }
+	if ext.Store(&e) == nil {
+		o.Extents = [4]int{int(e.X), int(e.Y), int(e.W), int(e.H)}
 	}
 	d.readExtras(ctx, &o)
-	var kids []atspiRef
-	_ = d.call(ctx, bus, path, acc+".GetChildren", &kids) // a leaf may not answer
-	return o, kids, nil
+	var ks []atspiRef
+	_ = kids.Store(&ks) // a leaf may not answer
+	return o, ks, nil
 }
 
 // readExtras adds what only some roles have: the Value interface, the text

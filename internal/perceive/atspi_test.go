@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -476,5 +477,60 @@ func TestATSPIValueDescLabel(t *testing.T) {
 	}
 	if n[1].Name != "Email" {
 		t.Errorf("entry name %q, want Email", n[1].Name)
+	}
+}
+
+// TestWalkAppOrder checks that the parallel walk lists the same objects in the
+// same order as a serial preorder walk: a hidden object and its subtree, an
+// object that fails to read and a child on another bus are dropped, and the
+// limit cuts the preorder.
+func TestWalkAppOrder(t *testing.T) {
+	kids := map[string][]string{
+		"/r": {"/a", "/b", "/c"}, "/a": {"/a1", "/a2"}, "/a1": {"/a1x"}, "/b": {"/b1", "/b2"},
+		"/b1": {"/b1x"}, "/c": {"/c1", ":2/far"}, "/c1": {"/c1x", "/c1y"},
+	}
+	hidden := map[string]bool{"/a1": true}
+	broken := map[string]bool{"/b": true}
+	read := func(_ context.Context, r atspiRef, pid int) (accessible, []atspiRef, error) {
+		p := string(r.Path)
+		if broken[p] {
+			return accessible{}, nil, errors.New("gone")
+		}
+		o := accessible{Bus: r.Bus, Path: p, PID: pid, Role: "panel", States: []string{"showing"}}
+		if hidden[p] {
+			o.States = nil
+		}
+		var refs []atspiRef
+		for _, k := range kids[p] {
+			if b, path, ok := strings.Cut(k, "/"); ok && b != "" {
+				refs = append(refs, atspiRef{Bus: b, Path: dbus.ObjectPath("/" + path)})
+			} else {
+				refs = append(refs, atspiRef{Bus: r.Bus, Path: dbus.ObjectPath(k)})
+			}
+		}
+		return o, refs, nil
+	}
+	app := atspiApp{root: atspiRef{Bus: ":1", Path: "/r"}, pid: 9}
+	want := []string{"/r", "/a", "/a2", "/c", "/c1", "/c1x", "/c1y"}
+	paths := func(objs []accessible) []string {
+		var out []string
+		for _, o := range objs {
+			out = append(out, o.Path)
+		}
+		return out
+	}
+	for _, limit := range []int{100, 4} {
+		for _, workers := range []int{1, 3, 8} {
+			objs, err := walkApp(context.Background(), app, limit, workers, read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := paths(objs); !slices.Equal(got, want[:min(limit, len(want))]) {
+				t.Errorf("limit %d workers %d: got %v, want %v", limit, workers, got, want[:min(limit, len(want))])
+			}
+			if objs[1].Parent != "/r" || objs[2].Parent != "/a" {
+				t.Errorf("limit %d workers %d: parents %q %q", limit, workers, objs[1].Parent, objs[2].Parent)
+			}
+		}
 	}
 }
