@@ -22,7 +22,7 @@ const (
 	testExitSetup  = 2
 )
 
-const testUsage = "usage: offstage test DIR [--workers N] [--filter TEXT] [--junit FILE]"
+const testUsage = "usage: offstage test DIR [--workers N] [--filter TEXT] [--junit FILE] [--var NAME=VALUE]... [--secrets FILE]"
 
 // callRunSuite runs the Bare run_suite tool and returns its text and whether
 // Bare flagged an error. Tests replace it.
@@ -50,6 +50,9 @@ func runTest(e *Env) int {
 	workers := fs.String("workers", "", "worker processes: a number or auto (default auto)")
 	filter := fs.String("filter", "", "run only the tests whose name holds this text")
 	junit := fs.String("junit", "", "write a JUnit XML report to this file")
+	secrets := fs.String("secrets", "", "file of NAME=value lines: secret values for ${NAME} in the steps")
+	var rawVars []string
+	fs.Func("var", "NAME=VALUE for ${NAME} in the steps; repeatable", func(v string) error { rawVars = append(rawVars, v); return nil })
 	if err := e.parse(fs); err != nil {
 		return testExitSetup
 	}
@@ -75,6 +78,26 @@ func runTest(e *Env) int {
 	}
 	if *filter != "" {
 		args["filter"] = *filter
+	}
+	if len(rawVars) > 0 {
+		vars := map[string]string{}
+		for _, v := range rawVars {
+			name, val, ok := strings.Cut(v, "=")
+			if !ok || name == "" { // the text may hold a secret: do not print it
+				fmt.Fprintln(e.Stderr, "offstage: --var takes NAME=VALUE")
+				return testExitSetup
+			}
+			vars[name] = val
+		}
+		args["vars"] = vars
+	}
+	if *secrets != "" {
+		path, err := filepath.Abs(*secrets)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "offstage: %v\n", err)
+			return testExitSetup
+		}
+		args["secrets_file"] = path
 	}
 	tests, err := suiteTests(dir, *filter)
 	if err != nil {

@@ -618,6 +618,7 @@ func (s *Server) register(srv *mcp.Server) {
 	tool(s, srv, "batch", "Run several actions in one call; stops at the first error. Verify: "+verifyDoc, s.batch)
 	s.registerFork(srv)
 	s.registerPerceive(srv)
+	s.registerSteps(srv)
 	s.registerReport(srv)
 	s.registerSaveTest(srv)
 	s.registerWatch(srv)

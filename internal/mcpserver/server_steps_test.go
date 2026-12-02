@@ -1,0 +1,175 @@
+package mcpserver
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/hexadecimil/offstage/internal/perceive"
+)
+
+// stepsSrc is a source whose nodes the test changes. reads counts Nodes calls.
+type stepsSrc struct {
+	mu     sync.Mutex
+	nodes  []perceive.Node
+	reads  int
+	onRead func(reads int, add func(perceive.Node))
+}
+
+func (s *stepsSrc) Name() string { return "atspi" }
+func (s *stepsSrc) Nodes(context.Context) ([]perceive.Node, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reads++
+	if s.onRead != nil {
+		s.onRead(s.reads, func(n perceive.Node) { s.nodes = append(s.nodes, n) })
+	}
+	return append([]perceive.Node(nil), s.nodes...), nil
+}
+func (*stepsSrc) Reveal(context.Context, string) (perceive.Node, error) { return perceive.Node{}, nil }
+func (*stepsSrc) Press(context.Context, string) error                   { return nil }
+func (*stepsSrc) Close() error                                          { return nil }
+
+func (s *stepsSrc) add(n perceive.Node) {
+	s.mu.Lock()
+	s.nodes = append(s.nodes, n)
+	s.mu.Unlock()
+}
+
+// newStepEnv returns an env whose act records the calls. Clicking a button
+// named Save adds a "Saved" label, as a real app would.
+func newStepEnv(t *testing.T, nodes ...perceive.Node) (stepEnv, *stepsSrc, *[]actIn) {
+	t.Helper()
+	old := stepsPoll
+	stepsPoll = 5 * time.Millisecond
+	t.Cleanup(func() { stepsPoll = old })
+	src := &stepsSrc{nodes: nodes}
+	tb := perceive.NewTable()
+	var calls []actIn
+	env := stepEnv{src: src, t: tb, in: stepsIn{Screen: "s"}}
+	env.act = func(_ context.Context, in actIn) (*mcp.CallToolResult, error) {
+		calls = append(calls, in)
+		n, ok := tb.Lookup(in.Ref)
+		if !ok {
+			t.Errorf("act got ref %q, which the table does not know", in.Ref)
+		}
+		if in.Op == "click" && n.Name == "Save" {
+			src.add(perceive.Node{Key: "atspi:1:/saved", Role: "text", Name: "Saved", X: 1, Y: 1})
+		}
+		return plain("ok"), nil
+	}
+	return env, src, &calls
+}
+
+func button(key, name string) perceive.Node {
+	return perceive.Node{Key: "atspi:1:/" + key, Role: "button", Name: name, X: 5, Y: 5}
+}
+
+func runScript(t *testing.T, env stepEnv, script string, wait time.Duration) string {
+	t.Helper()
+	steps, err := parseSteps(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env.run(context.Background(), steps, wait)
+}
+
+func TestStepsPass(t *testing.T) {
+	env, _, calls := newStepEnv(t, button("save", "Save"), button("cancel", "Cancel"),
+		perceive.Node{Key: "atspi:1:/name", Role: "textbox", Name: "Name", X: 9, Y: 9})
+	script := "# save it\n\nclick role=button name=\"Save\"\nexpect role=text name=\"Saved\" visible\n" +
+		"type role=textbox name=\"Name\" \"hello \\\"world\\\"\"\nkey ctrl+s Return\nscroll role=button name~\"cance\" down\nhover name=\"Cancel\"\n"
+	if why := runScript(t, env, script, time.Second); why != "" {
+		t.Fatalf("failed: %s", why)
+	}
+	var ops []string
+	for _, c := range *calls {
+		ops = append(ops, c.Op)
+		if c.Ref == "" || c.Screen != "s" || c.Verify == nil || *c.Verify {
+			t.Errorf("bad call %+v", c)
+		}
+	}
+	if got := strings.Join(ops, " "); got != "click type key scroll hover" {
+		t.Errorf("ops = %q", got)
+	}
+	if c := (*calls)[1]; c.Text != `hello "world"` {
+		t.Errorf("type text = %q", c.Text)
+	}
+	if c := (*calls)[2]; strings.Join(c.Keys, ",") != "ctrl+s,Return" {
+		t.Errorf("keys = %v", c.Keys)
+	}
+	if c := (*calls)[3]; c.Direction != "down" {
+		t.Errorf("direction = %q", c.Direction)
+	}
+}
+
+func TestStepsMissingLocator(t *testing.T) {
+	env, _, calls := newStepEnv(t, button("save", "Save"))
+	why := runScript(t, env, "click role=button name=\"Save\"\nclick role=button name=\"Sav\"\nclick role=button name=\"Save\"", time.Second)
+	if !strings.HasPrefix(why, `FAILED line 2: click role=button name="Sav": not_found: no element matches`) || !strings.Contains(why, `nearest: button "Save"`) {
+		t.Errorf("why = %q", why)
+	}
+	if len(*calls) != 1 {
+		t.Errorf("%d actions ran, want 1: the run stops at the first failure", len(*calls))
+	}
+}
+
+func TestStepsAmbiguousLocator(t *testing.T) {
+	env, _, calls := newStepEnv(t, button("a", "Save"), button("b", "Save"))
+	why := runScript(t, env, `click role=button name="Save"`, time.Second)
+	if !strings.HasPrefix(why, "FAILED line 1: ") || !strings.Contains(why, "duplicate: 2 elements match") {
+		t.Errorf("why = %q", why)
+	}
+	if len(*calls) != 0 {
+		t.Errorf("act ran on an ambiguous locator")
+	}
+}
+
+func TestStepsExpectRetries(t *testing.T) {
+	env, src, _ := newStepEnv(t, button("save", "Save"))
+	src.onRead = func(reads int, add func(perceive.Node)) {
+		if reads == 4 {
+			add(perceive.Node{Key: "atspi:1:/late", Role: "text", Name: "Late", X: 1, Y: 1})
+		}
+	}
+	if why := runScript(t, env, `expect role=text name="Late" visible`, time.Second); why != "" {
+		t.Errorf("a late element failed the expect: %s", why)
+	}
+	why := runScript(t, env, "expect role=text name=\"Never\" visible", 40*time.Millisecond)
+	if !strings.HasPrefix(why, `FAILED line 1: expect role=text name="Never" visible: not met after 40 ms`) || !strings.Contains(why, "expect: FAILED") {
+		t.Errorf("why = %q", why)
+	}
+}
+
+func TestParseStepsErrors(t *testing.T) {
+	for script, want := range map[string]string{
+		"click role=button\nclick":               "FAILED line 2: click: no locator",
+		"# c\nclick name=\"A\"\nflip name=\"A\"": `FAILED line 3: flip name="A": unknown step "flip"`,
+		`type role=textbox name="A" hello`:       `FAILED line 1: `,
+		`scroll role=list sideways`:              "FAILED line 1: scroll role=list sideways: scroll needs",
+		"key":                                    "FAILED line 1: key: key needs keys",
+		"expect role=button flying":              "FAILED line 1: expect role=button flying: ",
+		"expect role=button":                     "FAILED line 1: expect role=button: ",
+		"# only a comment\n\n":                   "FAILED line 0: steps has no step",
+		`click role=button name="Save" visible`:  "FAILED line 1: ",
+	} {
+		_, err := parseSteps(script)
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%q: err = %v, want prefix %q", script, err, want)
+		}
+	}
+}
+
+// A bad script is refused before any screen is touched, and the reply has the
+// FAILED prefix that callers look for.
+func TestStepsToolParseError(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	res, err := connect(t).CallTool(context.Background(), &mcp.CallToolParams{Name: "steps", Arguments: map[string]any{"screen": "nope", "steps": "click role=button name=\"A\"\nflip x"}})
+	if err != nil || !res.IsError || !strings.HasPrefix(text(res), "FAILED line 2: flip x") {
+		t.Errorf("err=%v res=%+v", err, res)
+	}
+}
