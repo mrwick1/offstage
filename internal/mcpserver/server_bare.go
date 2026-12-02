@@ -219,6 +219,9 @@ func normalizeBareResult(name string, result *mcp.CallToolResult) {
 	if known && result.StructuredContent == nil {
 		// Some MCP clients show only the structured content, so it carries the receipt text too.
 		result.StructuredContent = map[string]any{"ok": !failed, "result_source": "bare_report", "text": text}
+	} else if sc, ok := result.StructuredContent.(map[string]any); ok && text != "" && sc["text"] == nil {
+		// Bare's act sends a status object; the receipt and diff are only in the text block.
+		sc["text"] = text
 	}
 }
 
