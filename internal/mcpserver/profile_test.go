@@ -82,14 +82,13 @@ func TestToolProfiles(t *testing.T) {
 	}
 }
 
-// The native filter needs no Bare: default lists the low-level tools, core does not.
+// The native filter needs no Bare: all lists the low-level tools, the default (core) does not.
 func TestNativeProfile(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	cfg := config.Default()
 	if got := toolNames(t); !slices.Contains(got, "click") || !slices.Contains(got, "mirror") {
-		t.Errorf("default lacks click or mirror: %v", got)
+		t.Errorf("all lacks click or mirror: %v", got)
 	}
-	cfg.Tools = "core"
 	res, err := connectCfg(t, cfg).ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

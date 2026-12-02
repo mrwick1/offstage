@@ -19,6 +19,7 @@ func guardServer(t *testing.T, mut func(*config.Config)) (*Server, *mcp.ClientSe
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := config.Default()
+	cfg.Tools = "all" // the guard tests call the low-level tools
 	if mut != nil {
 		mut(&cfg)
 	}

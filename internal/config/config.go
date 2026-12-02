@@ -101,8 +101,8 @@ type Config struct {
 	Guard        Guard
 	Report       Report
 	Update       Update
-	// Tools is the tool profile: all registers every tool; core hides the
-	// low-level ones to save tokens (OFFSTAGE_TOOLS wins).
+	// Tools is the tool profile: core (the default) hides the low-level
+	// tools to save tokens; all registers every tool (OFFSTAGE_TOOLS wins).
 	Tools string
 
 	Path   string // the config file looked at
@@ -154,7 +154,7 @@ func Default() Config {
 		},
 		Report: Report{URL: "https://beta.mrwick.dev", Screenshots: true, AgentRule: true},
 		Update: Update{Auto: true},
-		Tools:  "all",
+		Tools:  "core",
 	}
 }
 

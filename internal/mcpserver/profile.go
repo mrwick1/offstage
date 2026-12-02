@@ -2,11 +2,13 @@ package mcpserver
 
 import "github.com/modelcontextprotocol/go-sdk/mcp"
 
-// coreHidden lists the tools the core profile does not register. They are
-// low-level; act, steps and browser_act cover their use.
+// coreHidden lists the tools the core profile (the default) does not
+// register. They are low-level; act, steps and browser_act cover their use.
+// click stays for a canvas with no refs, mirror for a human who asks to
+// watch, and browser_eval because the instructions name it.
 var coreHidden = []string{
-	"click", "double_click", "move", "type", "key", "scroll", "drag", "batch", "mirror",
-	"browser_eval", "browser_route", "browser_emulate", "browser_storage",
+	"double_click", "move", "type", "key", "scroll", "drag", "batch",
+	"browser_route", "browser_emulate", "browser_storage",
 	"browser_downloads", "browser_notifications", "browser_links",
 }
 

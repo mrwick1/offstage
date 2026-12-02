@@ -19,7 +19,12 @@ import (
 	"github.com/hexadecimil/offstage/internal/screen"
 )
 
-func connect(t *testing.T) *mcp.ClientSession { return connectCfg(t, config.Default()) }
+// connect lists every tool: the tests call the low-level ones that the default core profile hides.
+func connect(t *testing.T) *mcp.ClientSession {
+	cfg := config.Default()
+	cfg.Tools = "all"
+	return connectCfg(t, cfg)
+}
 
 func connectCfg(t *testing.T, cfg config.Config) *mcp.ClientSession {
 	t.Helper()
