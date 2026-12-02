@@ -133,3 +133,40 @@ func TestParseSuiteSummaryMultilineMessage(t *testing.T) {
 		t.Fatalf("%+v %v", sum, err)
 	}
 }
+
+func TestTestPassesVarsAndSecrets(t *testing.T) {
+	dir := suiteDir(t, "a")
+	got := fakeSuite(t, "ok 1/1 passed, 1 workers, 5 ms, logins 0", false)
+	t.Chdir(t.TempDir())
+	cwd, _ := os.Getwd()
+	code, _, _ := runTestCmd(dir, "--var", "TEXT_1=hello world", "--var", "TOKEN=a=b", "--secrets", "creds.env", "--var", "TEXT_1=last")
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	vars, _ := (*got)["vars"].(map[string]string)
+	if len(vars) != 2 || vars["TEXT_1"] != "last" || vars["TOKEN"] != "a=b" {
+		t.Errorf("vars = %v", (*got)["vars"])
+	}
+	if (*got)["secrets_file"] != filepath.Join(cwd, "creds.env") {
+		t.Errorf("secrets_file = %v", (*got)["secrets_file"])
+	}
+	runTestCmd(dir)
+	if _, ok := (*got)["vars"]; ok {
+		t.Error("vars passed without --var")
+	}
+	if _, ok := (*got)["secrets_file"]; ok {
+		t.Error("secrets_file passed without --secrets")
+	}
+}
+
+// A --var without = is refused before Bare runs, and the text is not printed.
+func TestTestRejectsBadVar(t *testing.T) {
+	dir := suiteDir(t, "a")
+	fakeSuite(t, "ok 1/1 passed, 1 workers, 5 ms, logins 0", false)
+	for _, v := range []string{"hunter2secret", "=x"} {
+		code, out, errs := runTestCmd(dir, "--var", v)
+		if code != 2 || !strings.Contains(errs, "--var takes NAME=VALUE") || strings.Contains(out+errs, "hunter2secret") {
+			t.Errorf("%q: exit %d out=%q err=%q", v, code, out, errs)
+		}
+	}
+}
