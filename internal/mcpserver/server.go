@@ -56,7 +56,7 @@ const reportNote = `Beta: when offstage itself misbehaves (an error your argumen
 
 // Server holds the per-session state.
 type Server struct {
-	bareSessionHints map[string]string
+	bareSessionHints map[string]string // guarded by hintMu
 	cfg              config.Config
 	mu               sync.Mutex // one tool at a time: the Wayland client is single-threaded
 	ctx              *screen.Ctx
@@ -67,6 +67,10 @@ type Server struct {
 	// browsers holds one headless Browser per headless screen instance (tableKey), guarded by mu.
 	browsers map[string]*headless.Browser
 	bare     map[string]*mcp.ClientSession
+	// bareLife, bareSess guard the Bare calls in flight, see server_bare.go. They are guarded by mu.
+	bareLife map[*mcp.ClientSession]*bareLife
+	bareSess map[string]chan struct{}
+	hintMu   sync.Mutex // guards bareSessionHints
 	osf      osfeat.Set // backends that depend on the operating system
 	activity activity   // requests in flight, for the idle restart after a self-update
 }
@@ -686,9 +690,9 @@ func (s *Server) screenDestroy(in screenIn) (*mcp.CallToolResult, error) {
 	s.dropDevtools(rec)
 	s.dropBrowser(rec)
 	if b := s.bare[tableKey(rec)]; b != nil {
-		_ = b.Close()
+		s.closeClient(b)
 		delete(s.bare, tableKey(rec))
-		delete(s.bareSessionHints, tableKey(rec))
+		s.setHint(tableKey(rec), "")
 	}
 	if err := screen.Destroy(s.ctx, rec); err != nil {
 		return nil, err

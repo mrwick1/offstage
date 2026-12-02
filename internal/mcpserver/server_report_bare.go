@@ -27,12 +27,12 @@ func (s *Server) bareTarget(recKey, session string) (key, name string) {
 	if session != "" {
 		return key, session
 	}
-	return key, s.bareSessionHints[key]
+	return key, s.hint(key)
 }
 
 // bareExtra reads the page data of a live Bare session for a report. It
-// calls the Bare client directly: the caller holds s.mu, which every
-// browser_* handler takes. network and console use peek, so the agent's
+// calls the Bare client directly: the caller holds s.mu, so no client closes
+// during the calls. network and console use peek, so the agent's
 // "since last call" position does not move.
 func (s *Server) bareExtra(key, session string, shots bool) (files map[string][]byte, notes []string) {
 	files = map[string][]byte{}
