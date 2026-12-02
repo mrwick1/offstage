@@ -45,6 +45,7 @@ type Header struct {
 	Source    string
 	Nodes     int
 	Truncated bool
+	Extra     string // appended to the line, "" for none
 }
 
 var interactive = map[string]bool{
@@ -104,6 +105,9 @@ func isATSPI(n Node) bool { return strings.HasPrefix(n.Key, "atspi:") }
 func Render(h Header, nodes []Node) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "source=%s nodes=%d truncated=%t", h.Source, h.Nodes, h.Truncated)
+	if h.Extra != "" {
+		b.WriteString(" " + h.Extra)
+	}
 	for _, n := range nodes {
 		b.WriteByte('\n')
 		if isATSPI(n) { // nested under its parent

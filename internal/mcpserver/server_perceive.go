@@ -24,6 +24,7 @@ type snapIn struct {
 	MaxNodes int    `json:"max_nodes,omitempty" jsonschema:"max elements, default 300"`
 	Source   string `json:"source,omitempty" jsonschema:"auto (default), cdp, atspi, ocr, or uia (windows-apps)"`
 	Window   string `json:"window,omitempty" jsonschema:"screen desktop: window address; default all windows on visible workspaces"`
+	Since    int    `json:"since,omitempty" jsonschema:"rev of an earlier snapshot: return only what changed since"`
 }
 
 type actIn struct {
@@ -178,7 +179,7 @@ func (s *Server) snapshot(in snapIn) (*mcp.CallToolResult, error) {
 	}
 	var src perceive.Source
 	var t *perceive.Table
-	var addrs []string
+	var extra string
 	if desktop.IsDesktop(in.Screen) {
 		conn, target, err := s.desktopTarget(in.Window)
 		if err != nil {
@@ -189,24 +190,18 @@ func (s *Server) snapshot(in snapIn) (*mcp.CallToolResult, error) {
 			return nil, err
 		}
 		t = s.tableAt(desktopKey(in.Window))
-		addrs = []string{}
+		addrs := []string{}
 		for _, w := range target.Windows {
 			addrs = append(addrs, w.Address)
 		}
+		extra = "windows=" + strings.Join(addrs, ",") // the header lists the desktop windows read
 	} else if _, src, t, _, err = s.source(ctx, in.Screen, want); err != nil {
 		return nil, err
 	}
 	defer src.Close()
-	out, _, err := perceive.Snapshot(ctx, src, t, perceive.SnapOpts{Mode: m, RootRef: in.Root, MaxNodes: in.MaxNodes})
+	out, err := perceive.SnapshotRev(ctx, src, t, perceive.SnapOpts{Mode: m, RootRef: in.Root, MaxNodes: in.MaxNodes, HeaderExtra: extra}, in.Since)
 	if err != nil {
 		return nil, err
-	}
-	if addrs != nil { // the header lists the desktop windows read
-		head, rest, ok := strings.Cut(out, "\n")
-		out = head + " windows=" + strings.Join(addrs, ",")
-		if ok {
-			out += "\n" + rest
-		}
 	}
 	return plain(out), nil
 }
