@@ -2,3 +2,6 @@
 /dist/
 *.test
 *.out
+/build/
+/cmd/offstage-apps/bin/
+/cmd/offstage-apps/obj/

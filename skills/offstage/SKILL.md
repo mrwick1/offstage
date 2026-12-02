@@ -57,8 +57,14 @@ On Windows, use headed Chrome only when the human asks for headed mode.
 Call `screen_create` with `kind: "windows-chrome"` from an interactive login.
 Pass the returned screen name to `chrome_navigate`, `snapshot`, `act`,
 `find`, and `screenshot`. Use `mirror` only when the human asks to watch.
-Call `screen_destroy` when finished. Native apps, desktop input, and recording
-are unavailable on Windows.
+Call `screen_destroy` when finished. Desktop input and recording are
+unavailable on Windows.
+
+For a native app on Windows, call `screen_create` with `kind: "windows-apps"`.
+Tell the human before each `app_launch`: the window opens on their desktop and
+can take the focus for a moment. Then use `snapshot`, `find`, `act` and
+`screenshot`. Coordinate tools, `key` and `hover` are refused. Call
+`screen_destroy` when finished.
 
 The browser uses its own engine and protocol. It does not implement Chrome
 DevTools, Lighthouse, performance traces, heap snapshots or CDP emulation.

@@ -100,8 +100,8 @@ offstage setup && offstage config && offstage doctor
 ## Windows
 
 Windows runs the bundled Bare browser headlessly by default. You can opt in to
-headed Chrome on a private Windows desktop if Chrome is installed. Native apps,
-desktop tools, and recording are unavailable on Windows.
+headed Chrome on a private Windows desktop if Chrome is installed. Desktop
+tools and recording are unavailable on Windows.
 
 Install from PowerShell. It needs no admin rights and changes no system
 setting:
@@ -116,8 +116,10 @@ Code and Codex. Options go after the script block, for example `-Agents none`,
 `-BinaryOnly` or `-Uninstall`. `OFFSTAGE_VERSION=v0.9.0` pins a release. The
 Claude Code plugin also works: its launcher runs the same script.
 
-- **Tools**: the `browser_*` tools and `report_issue`.
-- **Needs**: the bundled `bare-mcp.exe` and `bare-drive.exe`.
+- **Tools**: the `browser_*` tools and `report_issue`, plus the native app
+  tools below.
+- **Needs**: the bundled `bare-mcp.exe` and `bare-drive.exe`, and
+  `offstage-apps.exe` for native apps.
 - Bare sessions end when the MCP server stops. Close each session with
   `browser_close` before handing back.
 
@@ -127,6 +129,14 @@ name to `chrome_navigate` and the page tools (`snapshot`, `act`, and
 `screenshot`). To watch, run `offstage mirror <screen>`. The window shows a
 read-only view of the page. Close it any time. Call `screen_destroy` to close
 Chrome and remove its temporary profile.
+
+For native apps, call `screen_create` with `{"kind":"windows-apps"}`, then
+`app_launch`. The apps run on the human's desktop. Tell the human before each
+launch: the new window can show and take the focus for a moment. offstage then
+puts it behind the human's windows and removes it from Alt-Tab. `snapshot`,
+`find` and `act` work through UI Automation and do not take the focus.
+`screenshot` captures one window. Pointer tools, `key` and `hover` are refused.
+`screen_destroy` closes only the apps that offstage started.
 
 ## Agents
 

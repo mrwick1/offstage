@@ -3,7 +3,7 @@
 This guide is for the Windows tester of the closed offstage beta. Thank you
 for testing. Please read it once before you install.
 
-On Windows, the bundled Bare browser runs headlessly. It opens no desktop window.
+On Windows, the bundled Bare browser runs headlessly. It opens no desktop window. Native apps run on a `windows-apps` screen (see Known limits).
 Headed Chrome is available as an opt-in mode. It runs on a private Windows
 desktop and has a read-only mirror.
 
@@ -285,7 +285,8 @@ the state of offstage. It also removes bare, if the installer put it there. Chro
 
 ## Known limits
 
-- Native apps, desktop input and recording are unavailable on Windows.
+- Desktop input and recording are unavailable on Windows.
+- Native apps (`windows-apps` screens) run on the human's desktop, behind the human's windows. A launch can show the window and take the focus for a moment. Only UI Automation actions work: no pointer, `key` or `hover`.
 - Bare uses its own engine. Check compatibility with the target app.
 - For Bare diagnostics, use browser console, network and diagnosis tools.
 - The Bare migration has not been tested on Windows hardware or in the VM.

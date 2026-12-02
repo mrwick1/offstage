@@ -167,3 +167,11 @@ Two earlier runs of this probe do not count. In the first, the report was lost w
 ### Ruling
 
 `WS_EX_NOACTIVATE` on the agent's top-level window stops the UIA focus steal in this VM, and the actions still work. Window messages and `LegacyIAccessible.DoDefaultAction` do not steal. `EnableWindow(FALSE)` does not help. Launch is the open problem: apps take the foreground and show on the screen when they start.
+
+## Build finding: off-screen windows stop painting (2026-12-02)
+
+The first build moved each agent window to x = -4000. WGC captured Notepad off the screen, but the capture did not change after a UIA `type`. On the screen, the same capture showed the new text. A 1-pixel strip on the screen did not help. An alpha-1 layered window that ignores clicks stopped Notepad from building its UI.
+
+### Ruling
+
+A windows-apps window stays on the screen. offstage puts it at the bottom of the z-order, behind the human's windows, and makes it a tool window, so it leaves Alt-Tab. The human can see it where the desktop is empty. Captures behind other windows stay current in the VM. Not tested: a taskbar button that stays, a real GPU, more than one monitor.
