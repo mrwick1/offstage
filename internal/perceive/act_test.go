@@ -113,7 +113,7 @@ func button(key, name string, x, y int) Node {
 }
 
 func TestTimingDefaults(t *testing.T) {
-	if settlePoll != 100*time.Millisecond || settleQuiet != 300*time.Millisecond || settleFirstQuiet != time.Second ||
+	if settlePoll != 100*time.Millisecond || settleQuiet != 150*time.Millisecond || settleFirstQuiet != time.Second ||
 		settleTimeout != 3*time.Second || findPoll != 250*time.Millisecond {
 		t.Fatalf("timings %v %v %v %v %v", settlePoll, settleQuiet, settleFirstQuiet, settleTimeout, findPoll)
 	}
