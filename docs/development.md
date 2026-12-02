@@ -44,7 +44,7 @@ internal/mcpserver    the MCP server
                         server_watch.go (watch), server_clip.go (read_selection)
 internal/cli          the command line
 bin/, hooks/, skills/, .mcp.json, .claude-plugin/   the plugin
-install.sh, .github/  the installer and the release workflow
+install.sh            the installer; tools/release-local.sh builds releases
 tests/vm/             the VM test suite
 ```
 
@@ -220,4 +220,9 @@ tests/vm/vm.sh ssh ./multi.sh                                   # several screen
 
 `OFFSTAGE_VM_PROFILE=omarchy OFFSTAGE_VM_SSH_PORT=2223` keeps a second guest
 with the `omarchy` package. `guest/install-test.sh` exercises the installer.
-`make dist` builds the release assets and a tag `v*` publishes them.
+## Release
+
+Releases build on this machine. There is no GitHub Actions. Create an annotated tag at the commit to release and push it.
+Then run `tools/release-local.sh TAG` with HEAD at that tag. The script runs `make dist`, builds `offstage-apps.exe` in a
+.NET 9 container, writes `SHA256SUMS` and runs `gh release create`. The tag body is the release text. A tag with `-` is a
+prerelease. `--dry-run` builds the assets and does not publish.

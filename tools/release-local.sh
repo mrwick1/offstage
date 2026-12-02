@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Build the release assets of a tag on this machine and publish them with gh. There is no GitHub Actions.
+#
+#   tools/release-local.sh v0.11.0            # build and publish
+#   tools/release-local.sh --dry-run v0.11.0  # build only, do not publish
+#
+# HEAD must be the tag's commit and the tree must be clean. Assets go to dist/: offstage-linux-amd64,
+# offstage-linux-arm64, offstage-windows-amd64.exe, offstage-apps-windows-amd64.exe and SHA256SUMS.
+# The release text is the body of the annotated tag, followed by the generated notes. A tag with `-` is a prerelease.
+# offstage-apps.exe needs .NET 9. It builds in a Docker container.
+set -euo pipefail
+
+dry=false
+tag=
+while (($#)); do
+    case $1 in
+        --dry-run) dry=true ;;
+        -*) echo 'Usage: tools/release-local.sh [--dry-run] TAG' >&2; exit 2 ;;
+        *) [[ -z $tag ]] || { echo 'release-local: one tag only' >&2; exit 2; }; tag=$1 ;;
+    esac
+    shift
+done
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "release-local: bad or missing tag '$tag'" >&2; exit 2; }
+
+cd "$(git rev-parse --show-toplevel)"
+[[ -z $(git status --porcelain) ]] || { echo 'release-local: the tree is not clean' >&2; exit 1; }
+[[ $(git rev-parse HEAD) == "$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)" ]] \
+    || { echo "release-local: HEAD is not the commit of $tag" >&2; exit 1; }
+
+stage() { printf '== %s (%ds)\n' "$1" "$SECONDS"; }
+
+stage 'Go binaries (make dist)'
+make dist
+
+# offstage-apps.exe, the native app helper of windows-apps screens.
+stage 'offstage-apps.exe in a .NET 9 container'
+docker run --rm -v "$PWD":/src -w /src -e HOME=/tmp -e DOTNET_CLI_TELEMETRY_OPTOUT=1 mcr.microsoft.com/dotnet/sdk:9.0 sh -c '
+    dotnet publish cmd/offstage-apps -c Release -o build/apps
+    chown -R '"$(id -u):$(id -g)"' build cmd/offstage-apps/bin cmd/offstage-apps/obj'
+cp build/apps/offstage-apps.exe dist/offstage-apps-windows-amd64.exe
+(cd dist && sha256sum offstage-apps-windows-amd64.exe >> SHA256SUMS)
+
+notes=$(mktemp)
+trap 'rm -f "$notes"' EXIT
+git tag -l --format='%(contents:body)' "$tag" > "$notes"
+
+if $dry; then
+    stage "dry run done, nothing published: $PWD/dist"
+    exit 0
+fi
+
+stage "publish $tag"
+# Pin the personal account for this run. Other sessions switch the global gh account at any time.
+GH_TOKEN=$(gh auth token --user mrwick1) || { echo 'release-local: no gh login for mrwick1' >&2; exit 1; }
+export GH_TOKEN
+flags=(--verify-tag --notes-file "$notes" --generate-notes)
+[[ $tag != *-* ]] || flags+=(--prerelease)
+gh release create "$tag" dist/* "${flags[@]}"
+stage "published $tag"
