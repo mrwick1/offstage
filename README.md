@@ -200,6 +200,15 @@ State files contain live credentials. Never commit or share their contents.
 Legacy Chrome profiles are not imported into Bare. Existing profile files stay
 on disk and can still be managed with `offstage profile`.
 
+### Browser tests
+
+`offstage test DIR [--workers N] [--filter TEXT] [--junit FILE]` runs a Bare
+suite folder: `setup.steps` (the login) and one `NAME.steps` for each test. It
+prints the Bare summary. The exit code is 0 when all tests pass, 1 when a test
+fails and 2 when the run could not start (bad arguments, missing folder, no
+Bare). `--junit FILE` writes a JUnit XML file with one testcase for each
+`NAME.steps`. The command works on Linux and Windows.
+
 ## Configuration
 
 A screen is a virtual monitor of `width` × `height` pixels. Screenshots have
