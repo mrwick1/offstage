@@ -211,7 +211,8 @@ func normalizeBareResult(name string, result *mcp.CallToolResult) {
 		result.IsError = true
 	}
 	if known && result.StructuredContent == nil {
-		result.StructuredContent = map[string]any{"ok": !failed, "result_source": "bare_report"}
+		// Some MCP clients show only the structured content, so it carries the receipt text too.
+		result.StructuredContent = map[string]any{"ok": !failed, "result_source": "bare_report", "text": text}
 	}
 }
 
