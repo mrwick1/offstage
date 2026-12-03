@@ -510,7 +510,7 @@ func (d *dbusTree) Walk(ctx context.Context, pids []int) ([]accessible, error) {
 	}
 	var out []accessible
 	for _, app := range apps {
-		objs, err := walkApp(ctx, app, maxObjects-len(out), walkWorkers, d.read)
+		objs, err := walkApp(ctx, app, maxObjects-len(out), walkWorkers, d.read, d.cached(ctx, app))
 		if err != nil {
 			return nil, err
 		}
@@ -531,19 +531,31 @@ type readResult struct {
 // walkApp lists up to limit showing objects of app in preorder, as a serial
 // walk would. It prefetches level by level with up to workers reads at once
 // into a cache; the preorder pass takes each object from the cache and reads
-// it when it is missing (the prefetch stops at limit reads).
+// it when it is missing (the prefetch stops at limit reads). pre holds
+// objects already read, from the application cache; they are not read again.
 func walkApp(ctx context.Context, app atspiApp, limit, workers int,
-	read func(context.Context, atspiRef, int) (accessible, []atspiRef, error)) ([]accessible, error) {
+	read func(context.Context, atspiRef, int) (accessible, []atspiRef, error),
+	pre map[atspiRef]readResult) ([]accessible, error) {
 	cache := map[atspiRef]readResult{}
+	for r, res := range pre {
+		cache[r] = res
+	}
+	seen := map[atspiRef]bool{app.root: true}
 	for frontier, reads := []atspiRef{app.root}, 0; len(frontier) > 0 && reads < limit; {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		frontier = frontier[:min(len(frontier), limit-reads)]
-		res := make([]readResult, len(frontier))
+		var miss []atspiRef
+		for _, r := range frontier {
+			if _, ok := cache[r]; !ok {
+				miss = append(miss, r)
+			}
+		}
+		miss = miss[:min(len(miss), limit-reads)]
+		res := make([]readResult, len(miss))
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, workers)
-		for i, r := range frontier {
+		for i, r := range miss {
 			wg.Add(1)
 			sem <- struct{}{}
 			go func() {
@@ -552,16 +564,20 @@ func walkApp(ctx context.Context, app atspiApp, limit, workers int,
 			}()
 		}
 		wg.Wait()
-		reads += len(frontier)
-		var next []atspiRef
-		for i, r := range frontier {
+		reads += len(miss)
+		for i, r := range miss {
 			cache[r] = res[i]
-			if res[i].err != nil || !showing(res[i].o) {
+		}
+		var next []atspiRef
+		for _, r := range frontier {
+			res, ok := cache[r]
+			if !ok || res.err != nil || !showing(res.o) {
 				continue
 			}
-			for _, k := range res[i].kids {
+			for _, k := range res.kids {
 				// ponytail: a child on another bus is another process; the PID check covers only this bus.
-				if _, seen := cache[k]; !seen && k.Bus == app.root.Bus {
+				if !seen[k] && k.Bus == app.root.Bus {
+					seen[k] = true
 					next = append(next, k)
 				}
 			}
@@ -636,11 +652,7 @@ func (d *dbusTree) read(ctx context.Context, r atspiRef, pid int) (accessible, [
 	if state.Store(&st) != nil {
 		o.NoStates = true
 	} else {
-		for _, b := range stateBits {
-			if int(b.bit/32) < len(st) && st[b.bit/32]&(1<<(b.bit%32)) != 0 {
-				o.States = append(o.States, b.nick)
-			}
-		}
+		o.States = stateNicks(st)
 	}
 	var e struct{ X, Y, W, H int32 }
 	if ext.Store(&e) == nil {
@@ -650,6 +662,117 @@ func (d *dbusTree) read(ctx context.Context, r atspiRef, pid int) (accessible, [
 	var ks []atspiRef
 	_ = kids.Store(&ks) // a leaf may not answer
 	return o, ks, nil
+}
+
+// stateNicks lists the stateBits set in an AT-SPI state set.
+func stateNicks(st []uint32) []string {
+	var out []string
+	for _, b := range stateBits {
+		if int(b.bit/32) < len(st) && st[b.bit/32]&(1<<(b.bit%32)) != 0 {
+			out = append(out, b.nick)
+		}
+	}
+	return out
+}
+
+// cacheItem is one entry of org.a11y.atspi.Cache.GetItems, signature
+// ((so)(so)(so)iiassusau) (at-spi2-core 2.60 atk-adaptor, GTK 4).
+type cacheItem struct {
+	Obj, App, Parent atspiRef
+	Index, Count     int32
+	Ifaces           []string
+	Name             string
+	Role             uint32
+	Desc             string
+	States           []uint32
+}
+
+// cached reads the whole object cache of app in one call and turns it into
+// read results. It then reads the role, extents and extras of the showing
+// objects, up to walkWorkers at once. The role comes from GetRoleName: the
+// GTK 4 cache gives some objects another role number. It returns nil when
+// the application has no cache or another signature (Qt 5): the walk then
+// reads every object.
+func (d *dbusTree) cached(ctx context.Context, app atspiApp) map[atspiRef]readResult {
+	var items []cacheItem
+	if d.call(ctx, app.root.Bus, "/org/a11y/atspi/cache", "org.a11y.atspi.Cache.GetItems", &items) != nil {
+		return nil
+	}
+	pre := cacheResults(items, app)
+	var todo []atspiRef
+	for r, res := range pre {
+		if showing(res.o) {
+			todo = append(todo, r)
+		}
+	}
+	done := make([]readResult, len(todo))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, walkWorkers)
+	for i, r := range todo {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			done[i] = pre[r]
+			o := &done[i].o
+			role, c1 := d.start(ctx, o.Bus, o.Path, "org.a11y.atspi.Accessible.GetRoleName")
+			ext, c2 := d.start(ctx, o.Bus, o.Path, "org.a11y.atspi.Component.GetExtents", uint32(coordWindow))
+			defer func() { c1(); c2() }()
+			<-role.Done
+			<-ext.Done
+			if role.Store(&o.Role) != nil {
+				done[i].err = role.Err
+				return
+			}
+			var e struct{ X, Y, W, H int32 }
+			if ext.Store(&e) == nil {
+				o.Extents = [4]int{int(e.X), int(e.Y), int(e.W), int(e.H)}
+			}
+			d.readExtras(ctx, o)
+		}()
+	}
+	wg.Wait()
+	for i, r := range todo {
+		if done[i].err != nil {
+			delete(pre, r) // the walk reads it again
+		} else {
+			pre[r] = done[i]
+		}
+	}
+	return pre
+}
+
+// cacheResults turns cache items into read results, without role, extents
+// and extras. An object whose children the cache does not all hold (a list
+// that manages its descendants, an object not yet seen by the bridge) is
+// left out: the walk reads it and lists its children itself.
+func cacheResults(items []cacheItem, app atspiApp) map[atspiRef]readResult {
+	kids := map[atspiRef][]cacheItem{}
+	for _, it := range items {
+		kids[it.Parent] = append(kids[it.Parent], it)
+	}
+	pre := map[atspiRef]readResult{}
+	for _, it := range items {
+		ks := kids[it.Obj]
+		if it.Obj.Bus != app.root.Bus || len(ks) != int(it.Count) {
+			continue
+		}
+		slices.SortFunc(ks, func(a, b cacheItem) int { return int(a.Index - b.Index) })
+		refs := make([]atspiRef, len(ks))
+		complete := true
+		for i, k := range ks {
+			complete = complete && int(k.Index) == i
+			refs[i] = k.Obj
+		}
+		if !complete {
+			continue
+		}
+		pre[it.Obj] = readResult{o: accessible{
+			Bus: it.Obj.Bus, Path: string(it.Obj.Path), PID: app.pid,
+			Name: it.Name, Desc: it.Desc, States: stateNicks(it.States),
+		}, kids: refs}
+	}
+	return pre
 }
 
 // readExtras adds what only some roles have: the Value interface, the text
