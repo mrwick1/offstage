@@ -173,3 +173,13 @@ func TestStepsToolParseError(t *testing.T) {
 		t.Errorf("err=%v res=%+v", err, res)
 	}
 }
+
+// An OCR pin, often left by a snapshot taken before the app joined AT-SPI,
+// has no roles, so steps chooses the source again. Other pins hold.
+func TestStepsSourceDropsOCRPin(t *testing.T) {
+	for pin, want := range map[string]string{"ocr": "auto", "auto": "auto", "atspi": "atspi", "cdp": "cdp", "uia": "uia"} {
+		if got := stepsSource(pin); got != want {
+			t.Errorf("stepsSource(%q) = %q, want %q", pin, got, want)
+		}
+	}
+}
