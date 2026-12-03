@@ -14,9 +14,10 @@ func TestEnvironment(t *testing.T) {
 	t.Setenv("HYPRLAND_INSTANCE_SIGNATURE", "human")
 	t.Setenv("GDK_SCALE", "2")
 	t.Setenv("BARE_MCP_REPORT", "offstage")
+	t.Setenv("BARE_MCP_TOOLS", "core")
 	for _, display := range []string{"", "cage-socket"} {
 		env := strings.Join(Environment(display), "\n") + "\n"
-		if !strings.Contains(env, "WAYLAND_DISPLAY="+display+"\n") || strings.Contains(env, "human") || strings.Contains(env, "DISPLAY=:0") || strings.Contains(env, "GDK_SCALE=") || strings.Contains(env, "BARE_MCP_REPORT") {
+		if !strings.Contains(env, "WAYLAND_DISPLAY="+display+"\n") || strings.Contains(env, "human") || strings.Contains(env, "DISPLAY=:0") || strings.Contains(env, "GDK_SCALE=") || strings.Contains(env, "BARE_MCP_REPORT") || strings.Contains(env, "BARE_MCP_TOOLS=core") || !strings.HasSuffix(env, "\nBARE_MCP_TOOLS=all\n") {
 			t.Fatal(env)
 		}
 	}
