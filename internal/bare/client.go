@@ -38,17 +38,18 @@ func executable(path string) bool {
 
 // Environment keeps visible browser windows on the supplied cage socket.
 // A headless browser cannot connect to the human's compositor by accident.
+// BARE_MCP_TOOLS=all lists every Bare tool: offstage copies the list once at start.
 func Environment(display string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
-		case "WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "BARE_MCP_REPORT", "GDK_SCALE", "GDK_DPI_SCALE", "QT_SCALE_FACTOR":
+		case "WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "BARE_MCP_REPORT", "BARE_MCP_TOOLS", "GDK_SCALE", "GDK_DPI_SCALE", "QT_SCALE_FACTOR":
 			continue
 		}
 		env = append(env, kv)
 	}
-	return append(env, "WAYLAND_DISPLAY="+display)
+	return append(env, "WAYLAND_DISPLAY="+display, "BARE_MCP_TOOLS=all")
 }
 
 // Start creates a browser process. Close the returned session to reap it.
