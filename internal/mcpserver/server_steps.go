@@ -12,6 +12,8 @@ import (
 
 	"github.com/hexadecimil/offstage/internal/desktop"
 	"github.com/hexadecimil/offstage/internal/perceive"
+	"github.com/hexadecimil/offstage/internal/registry"
+	"github.com/hexadecimil/offstage/internal/screen"
 )
 
 type stepsIn struct {
@@ -202,6 +204,17 @@ func (e stepEnv) expect(ctx context.Context, st step, wait time.Duration) string
 	}
 }
 
+// stepsSource is the source steps reads, given the screen's pinned one.
+// Steps finds each node again by locator, so it needs no pin for its refs.
+// An OCR pin has no roles, and a snapshot taken before the app joined
+// AT-SPI leaves one, so steps chooses again.
+func stepsSource(pin string) string {
+	if pin == "ocr" {
+		return "auto"
+	}
+	return pin
+}
+
 func (s *Server) steps(in stepsIn) (*mcp.CallToolResult, error) {
 	if err := noWindow(in.Screen, in.Window); err != nil {
 		return nil, err
@@ -221,11 +234,21 @@ func (s *Server) steps(in stepsIn) (*mcp.CallToolResult, error) {
 		}
 		defer conn.CL.Close()
 		t = s.tableAt(desktopKey(in.Window))
-		if src, err = perceive.ChooseDesktop(ctx, conn, target, t.SourceName()); err != nil {
+		if src, err = perceive.ChooseDesktop(ctx, conn, target, stepsSource(t.SourceName())); err != nil {
 			return nil, err
 		}
-	} else if _, src, t, _, err = s.source(ctx, in.Screen, ""); err != nil {
-		return nil, err
+	} else {
+		var cl screen.Surface
+		var rec *registry.Screen
+		if cl, src, t, rec, err = s.source(ctx, in.Screen, ""); err != nil {
+			return nil, err
+		}
+		if want := stepsSource(src.Name()); want != src.Name() {
+			if again, err := perceive.Choose(ctx, rec, cl, want); err == nil {
+				src.Close()
+				src = again
+			}
+		}
 	}
 	defer src.Close()
 	wait := defaultExpectMs * time.Millisecond
