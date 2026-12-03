@@ -49,6 +49,9 @@ func GC(c *Ctx, opts GCOptions) (GCReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	// A session that ended and came back under a new pid (a resumed
+	// session) keeps its screens: the gc its end scheduled must not reap them.
+	ended := opts.Session != "" && !session.Live(opts.Session)
 	known := map[string]bool{}
 	for _, rec := range recs {
 		known[rec.Name] = true
@@ -56,7 +59,7 @@ func GC(c *Ctx, opts GCOptions) (GCReport, error) {
 		dead := !session.IsAlive(rec.Owner, hb, c.Cfg.SessionGrace)
 		// A screen whose cage crashed is useless whoever owns it: reap it too.
 		cageDead := rec.State == "ready" && (rec.CagePID > 0 || rec.Kind == KindHeadless) && !Alive(rec)
-		if opts.All || (opts.Session != "" && rec.Owner.SessionID == opts.Session) || dead || cageDead {
+		if opts.All || (ended && rec.Owner.SessionID == opts.Session) || dead || cageDead {
 			if err := Destroy(c, rec); err != nil {
 				rep.Errors = append(rep.Errors, rec.Name+": "+err.Error())
 				continue
