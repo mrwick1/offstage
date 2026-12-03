@@ -526,7 +526,7 @@ func TestWalkAppOrder(t *testing.T) {
 	}
 	for _, limit := range []int{100, 4} {
 		for _, workers := range []int{1, 3, 8} {
-			objs, err := walkApp(context.Background(), app, limit, workers, read)
+			objs, err := walkApp(context.Background(), app, limit, workers, read, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -537,6 +537,58 @@ func TestWalkAppOrder(t *testing.T) {
 				t.Errorf("limit %d workers %d: parents %q %q", limit, workers, objs[1].Parent, objs[2].Parent)
 			}
 		}
+	}
+}
+
+// TestWalkAppCache checks that the walk takes cached objects as they are,
+// reads only the objects the cache left out and keeps the preorder.
+func TestWalkAppCache(t *testing.T) {
+	ref := func(p string) atspiRef { return atspiRef{Bus: ":1", Path: dbus.ObjectPath(p)} }
+	item := func(p, parent string, idx, count int32) cacheItem {
+		return cacheItem{Obj: ref(p), Parent: ref(parent), Index: idx, Count: count, Name: p,
+			States: []uint32{1 << 25}} // showing
+	}
+	app := atspiApp{root: ref("/r"), pid: 9}
+	// /l manages its descendants: the cache holds none of its 2 children.
+	items := []cacheItem{
+		item("/r", "/", 0, 2), item("/b", "/r", 1, 1), item("/a", "/r", 0, 0),
+		item("/b1", "/b", 0, 1), item("/l", "/b1", 0, 2),
+	}
+	pre := cacheResults(items, app)
+	if _, ok := pre[ref("/l")]; ok || len(pre) != 4 {
+		t.Fatalf("cacheResults kept %d objects, /l kept %v", len(pre), ok)
+	}
+	if got := pre[ref("/r")].kids; !slices.Equal(got, []atspiRef{ref("/a"), ref("/b")}) {
+		t.Errorf("/r kids %v, want /a /b by index", got)
+	}
+	if !showing(pre[ref("/a")].o) {
+		t.Errorf("/a states %v, want showing", pre[ref("/a")].o.States)
+	}
+	var reads []string
+	read := func(_ context.Context, r atspiRef, pid int) (accessible, []atspiRef, error) {
+		reads = append(reads, string(r.Path))
+		o := accessible{Bus: r.Bus, Path: string(r.Path), PID: pid, States: []string{"showing"}}
+		if r.Path == "/l" {
+			return o, []atspiRef{ref("/l1"), ref("/l2")}, nil
+		}
+		return o, nil, nil
+	}
+	objs, err := walkApp(context.Background(), app, 100, 1, read, pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range objs {
+		got = append(got, o.Path)
+	}
+	if want := []string{"/r", "/a", "/b", "/b1", "/l", "/l1", "/l2"}; !slices.Equal(got, want) {
+		t.Errorf("walk %v, want %v", got, want)
+	}
+	if want := []string{"/l", "/l1", "/l2"}; !slices.Equal(reads, want) {
+		t.Errorf("reads %v, want %v", reads, want)
+	}
+	if objs[4].Parent != "/b1" || objs[1].Name != "/a" {
+		t.Errorf("parent %q name %q", objs[4].Parent, objs[1].Name)
 	}
 }
 
