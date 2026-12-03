@@ -6,6 +6,26 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.0-beta.22 (2026-12-04)
+
+- Fix (Linux, OFS-81): `steps` no longer fails with "no element matches"
+  after a snapshot fell back to OCR before the app was ready. Retest:
+  `snapshot` on an empty screen, `app_launch`, then `steps` with a
+  `role=tab` click.
+- Fix (Linux and Windows): a resumed agent session keeps its screens. Before,
+  `offstage gc` could destroy them 2 minutes after the resume.
+- Faster (Linux): native snapshots of GTK 4 apps read the AT-SPI cache in
+  one call.
+- Changed (Linux and Windows): offstage starts Bare with every tool, so the
+  `browser_*` tool list stays the same with the new Bare.
+- Bare v0.1.33 rolls out with this build. `browser_find` ranks candidates
+  with a learned ranker by default. Fix (OFS-80): an open on a profile that
+  another session of the same agent holds says so and names the next step.
+  Fix (OFS-83): `truncate` text that fits its box no longer paints an
+  ellipsis. Fix (OFS-84): invisible reCAPTCHA Enterprise gives a token, so
+  forms that use it submit. Retest: a form with invisible reCAPTCHA, and
+  `find` on your usual pages.
+
 ## v0.11.0-beta.21 (2026-12-03)
 
 - New (Windows): a `windows-apps` screen drives native Windows apps through
