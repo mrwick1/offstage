@@ -57,3 +57,25 @@ func TestWriteRead(t *testing.T) {
 		t.Error("unknown pid must fail")
 	}
 }
+
+// TestLive checks the resume case: the session counts as live while a running
+// process has it recorded, and not after /clear gave that process a new id or
+// when only a dead process had it.
+func TestLive(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	if Live("abc") {
+		t.Error("no session file: must not be live")
+	}
+	_ = Write(Info{SessionID: "abc", PID: 999999999})
+	if Live("abc") {
+		t.Error("only a dead process has the session: must not be live")
+	}
+	_ = Write(Info{SessionID: "abc", PID: os.Getpid()})
+	if !Live("abc") {
+		t.Error("a running process has the session: must be live")
+	}
+	_ = Write(Info{SessionID: "new", PID: os.Getpid()})
+	if Live("abc") || Live("") {
+		t.Error("after /clear the old id must not be live; an empty id never is")
+	}
+}

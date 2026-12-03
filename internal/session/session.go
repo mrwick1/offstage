@@ -52,6 +52,26 @@ func Read(pid int) (*Info, error) {
 	return &info, nil
 }
 
+// Live reports whether a running process has the session id recorded. A
+// session resumed under a new pid is live; after /clear the process records
+// a new id, so the old id is not.
+func Live(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	entries, _ := os.ReadDir(dir())
+	for _, e := range entries {
+		pid, err := strconv.Atoi(strings.TrimSuffix(e.Name(), ".json"))
+		if err != nil {
+			continue
+		}
+		if info, err := Read(pid); err == nil && info.SessionID == sessionID && PIDAlive(pid, 0) {
+			return true
+		}
+	}
+	return false
+}
+
 // PIDAlive reports whether pid exists and, when start is known, is the same process.
 func PIDAlive(pid int, start uint64) bool {
 	if pid <= 0 {
