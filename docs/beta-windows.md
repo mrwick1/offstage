@@ -285,7 +285,7 @@ Report a Bare problem with `report_issue`, area `bare`.
 
 ## Uninstall
 
-Run the installer again with `-Uninstall`:
+Run the installer again with `-Uninstall`. This removes the managed payload and MCP registrations. Saved settings and browser profiles stay.
 
 ```
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1))) -Uninstall

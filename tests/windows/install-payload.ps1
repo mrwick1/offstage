@@ -136,6 +136,16 @@ try {
     throw 'existing config or profile changed'
   }
 
+  $proc = Start-Process powershell.exe -Wait -PassThru -NoNewWindow -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Installer + '"'), '-Uninstall')
+  if ($proc.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath (Join-Path $bin 'bare-mcp.exe'))) {
+    throw 'uninstall did not remove the managed payload'
+  }
+  if ((Get-FileHash -LiteralPath $config).Hash -ne $configHash -or
+      (Get-Content -LiteralPath (Join-Path $profile.FullName 'prefs')) -ne 'existing profile') {
+    throw 'uninstall removed existing config or profile'
+  }
+
   $env:OFFSTAGE_BIN_DIR = "$root\legacy"
   Install-Fixture legacy $oldTag
   if ((& "$root\legacy\offstage.exe" version) -ne $oldTag -or (Test-Path "$root\legacy\release.tsv")) {

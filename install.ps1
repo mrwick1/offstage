@@ -13,7 +13,7 @@
 #   -NoBare                  rejected: Bare is required
 #   -BinaryOnly              verify or install without registering agents
 #   -BareOnly                repair the full payload without config or registration
-#   -Uninstall               remove the binary, the registrations and offstage's state
+#   -Uninstall               remove installed executables and MCP registrations; keep saved state
 #   OFFSTAGE_VERSION=vX.Y.Z  pin a release (default: the Windows beta)
 #   OFFSTAGE_BIN_DIR=DIR     where offstage.exe goes (default %LOCALAPPDATA%\offstage\bin)
 #   OFFSTAGE_RELEASE_BASE=URL  where the assets are fetched from (tests)
@@ -297,23 +297,27 @@ function Register-Agents {
 }
 
 function Remove-All {
-  Say "removing offstage from the agents, the binary and offstage's state (Chrome and ffmpeg stay)"
+  Say "removing offstage executables and MCP registrations; saved state stays"
   if (Have 'claude') { [void](Try-Run claude mcp remove --scope user offstage) }
   if (Have 'codex') { [void](Try-Run codex mcp remove offstage) }
-  # Only when this installer put bare there: a bare of the user's own stays.
-  if (Test-Path $BareMcp) {
-    if (Have 'claude') { [void](Try-Run claude mcp remove --scope user bare) }
-    if (Have 'codex') { [void](Try-Run codex mcp remove bare) }
+  if (Test-Path -LiteralPath $Exe -PathType Leaf) {
+    try { & $Exe agent-rule remove } catch {}
+    [void](Try-Run $Exe gc --all)
   }
-  if (Test-Path $Exe) { try { & $Exe agent-rule remove } catch {}; [void](Try-Run $Exe gc --all) }
-  Remove-Item -Recurse -Force $Dir, (Join-Path $env:APPDATA 'offstage'), $Exe, $Apps, $BareMcp, $BareDrive, $InstalledManifest -ErrorAction SilentlyContinue
+  $files = @($Exe, $Apps, $InstalledManifest)
+  if ([IO.File]::Exists($InstalledManifest) -or $BinDir -ieq (Join-Path $Dir 'bin')) {
+    $files += @($BareMcp, $BareDrive)
+  }
+  foreach ($path in $files) {
+    if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
+  }
 }
 
 try {
-  if ($Uninstall) { Remove-All; return }
   [void][IO.Directory]::CreateDirectory($BinDir)
   $lock = Open-InstallLock
   try {
+    if ($Uninstall) { Remove-All; return }
     Install-Payload
     foreach ($name in @($Assets.Keys) + $ManifestName) {
       Get-ChildItem -LiteralPath $BinDir -Filter "$name.old-*" -File -ErrorAction SilentlyContinue |
