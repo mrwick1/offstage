@@ -142,7 +142,7 @@ func TestSaveTestFileRunsInBare(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	res, err := b.CallTool(ctx, &mcp.CallToolParams{Name: "run_steps", Arguments: map[string]any{"steps": string(steps), "session": "saved", "vars": map[string]string{"TEXT_1": "me@x.test"}}})
+	res, err := b.CallTool(ctx, &mcp.CallToolParams{Name: "run_steps", Arguments: map[string]any{"steps": string(steps), "session": "saved", "report": true, "vars": map[string]string{"TEXT_1": "me@x.test"}}})
 	if err != nil || res.IsError || !strings.Contains(textResultText(res), `"ok":true`) {
 		t.Fatalf("run_steps: %v %+v\n%s", err, res, steps)
 	}
