@@ -95,6 +95,7 @@ func TestAutoReportLimit(t *testing.T) {
 func TestAnInternalErrorIsQueuedAsAnAutomaticReport(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("OFFSTAGE_BETA_KEY", "")
+	optIn(t)
 	autoReports, autoEnabled = newAutoState(), true
 	defer func() { autoEnabled = false }()
 	goos = "linux" // test tools are registered on Linux only
@@ -122,7 +123,7 @@ func TestAnInternalErrorIsQueuedAsAnAutomaticReport(t *testing.T) {
 		metas, _ := filepath.Glob(filepath.Join(report.QueueDir(), "*", "meta.json"))
 		if len(metas) == 1 {
 			data, _ := os.ReadFile(metas[0])
-			if !strings.Contains(string(data), `"title": "[auto] breaks failed with internal"`) || !strings.Contains(string(data), "offstage broke") {
+			if !strings.Contains(string(data), `"title": "[auto] breaks failed with internal"`) || strings.Contains(string(data), "offstage broke") {
 				t.Errorf("meta: %s", data)
 			}
 			return

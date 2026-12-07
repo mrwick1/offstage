@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/hexadecimil/offstage/internal/audit"
+	"github.com/hexadecimil/offstage/internal/config"
 	"github.com/hexadecimil/offstage/internal/desktop"
 	"github.com/hexadecimil/offstage/internal/perceive"
 	"github.com/hexadecimil/offstage/internal/report"
@@ -111,34 +112,42 @@ func (a *autoState) decide(e audit.Entry, msg string) *reportIn {
 
 // autoReport files the report that call e asks for, in the background.
 // With a server, it takes the server lock, so the report carries a
-// screenshot and the element tree of the screen. A human who asked to
-// confirm each report gets no automatic report.
+// screenshot and the element tree of the screen when report.images is on.
+// Automatic reports are opt-in (report.diagnostics). A human who asked to
+// confirm each report gets none either.
 func autoReport(e audit.Entry, msg string, servers []*Server) {
-	if !autoEnabled || len(servers) > 0 && servers[0].cfg.Report.Confirm {
+	rc := config.Fallback().Report
+	if len(servers) > 0 {
+		rc = servers[0].cfg.Report
+	}
+	if !autoEnabled || !rc.Diagnostics || rc.Confirm {
 		return
+	}
+	if !rc.Logs {
+		msg = ""
 	}
 	in := autoReports.decide(e, msg)
 	if in == nil {
 		return
 	}
 	queue := report.QueueDir() // now: the goroutine can outlive the caller's environment
-	if len(servers) == 0 {
-		go func() {
-			b, err := report.Build(report.Request{Title: in.Title, Expected: in.Expected, Actual: in.Actual, Area: in.Area, Type: in.Type, Screen: in.Screen})
-			if err != nil {
-				return
-			}
-			if _, err := report.SaveTo(queue, b); err == nil {
-				report.ClearCrashes(b.Crashes)
-				wakeReports()
-			}
-		}()
-		return
-	}
-	s := servers[0]
 	go func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		_, _ = s.fileReport(*in, queue)
+		var b *report.Bundle
+		var err error
+		if len(servers) == 0 {
+			b, err = report.Build(report.Request{Title: in.Title, Expected: in.Expected, Actual: in.Actual, Area: in.Area, Type: in.Type, Screen: in.Screen, Logs: rc.Logs})
+		} else {
+			s := servers[0]
+			s.mu.Lock()
+			b, err = s.buildReport(*in)
+			s.mu.Unlock()
+		}
+		if err != nil {
+			return
+		}
+		if _, err := report.SaveTo(queue, b); err == nil {
+			report.ClearCrashes(b.Crashes)
+			wakeReports()
+		}
 	}()
 }

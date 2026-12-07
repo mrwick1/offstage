@@ -53,11 +53,12 @@ const bareLoop = `Bare loop: browser_open (unique session), browser_snapshot or 
 `
 
 // reportNote tells the agent when to file a beta report, on every platform.
-const reportNote = `Beta: call report_issue once per problem when offstage misbehaves (an unexplained error, false success, a touch on the human's desktop, cursor or focus, a crash). Type doubt when unsure how to use offstage, suggestion for a missing tool or option, feedback once after heavy use. Never for the app under test, bad arguments or a guard block.`
+const reportNote = `Beta: call report_issue once per problem when offstage misbehaves (an unexplained error, false success, a touch on the human's desktop, cursor or focus, a crash). Type doubt when unsure how to use offstage, suggestion for a missing tool or option, feedback once after heavy use. Show the preview to the human. After they agree, call report_issue with its preview_id and confirmed:true in the same session. Never for the app under test, bad arguments or a guard block.`
 
 // Server holds the per-session state.
 type Server struct {
-	bareSessionHints map[string]string // guarded by hintMu
+	bareSessionHints map[string]string        // guarded by hintMu
+	reportPreviews   map[string]reportPreview // guarded by mu
 	cfg              config.Config
 	mu               sync.Mutex // one tool at a time: the Wayland client is single-threaded
 	ctx              *screen.Ctx
@@ -560,6 +561,12 @@ func add[In any](srv *mcp.Server, name, desc string, h func(In) (*mcp.CallToolRe
 
 // addContext preserves request cancellation for handlers that wait outside the UI lock.
 func addContext[In any](srv *mcp.Server, name, desc string, h func(context.Context, In) (*mcp.CallToolResult, []audit.Option, error), servers ...*Server) {
+	addRequest(srv, name, desc, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, []audit.Option, error) {
+		return h(ctx, in)
+	}, servers...)
+}
+
+func addRequest[In any](srv *mcp.Server, name, desc string, h func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, []audit.Option, error), servers ...*Server) {
 	if !available(name) {
 		return
 	}
@@ -567,7 +574,7 @@ func addContext[In any](srv *mcp.Server, name, desc string, h func(context.Conte
 		func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 			start := time.Now()
 			metadata := timelineMetadata(in)
-			res, opts, err := safely(name, func(in In) (*mcp.CallToolResult, []audit.Option, error) { return h(ctx, in) }, in)
+			res, opts, err := safely(name, func(in In) (*mcp.CallToolResult, []audit.Option, error) { return h(ctx, req, in) }, in)
 			opts = append(opts, audit.WithDuration(time.Since(start)))
 			opts = append(opts, metadata...)
 			failed := err
@@ -635,6 +642,7 @@ func (s *Server) register(srv *mcp.Server) {
 	s.registerConditions(srv)
 	s.registerScreenConditions(srv)
 	s.registerTimeline(srv)
+	s.registerCheckpoint(srv)
 }
 
 // --- handlers ---------------------------------------------------------------

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -126,6 +127,11 @@ func (s *Server) selfUpdate(ctx context.Context, restart func()) {
 		if exe, err = os.Executable(); err != nil {
 			return
 		}
+	}
+	// The installer owns complete payloads. Updating these files separately
+	// would break the version pin and leave earlier running sessions mixed.
+	if _, err := os.Stat(filepath.Join(filepath.Dir(exe), "release.tsv")); !os.IsNotExist(err) {
+		return
 	}
 	update.Cleanup(exe)
 	opts := update.Options{Exe: exe, Current: current, Base: os.Getenv("OFFSTAGE_UPDATE_BASE")}

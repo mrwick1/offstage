@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/main/install.sh | bash
 #
-# Run from a checkout, it builds the binary from that source with go.
+# Set OFFSTAGE_FROM_SOURCE=1 in a checkout to build with Go.
 #
 # What it does, in order, skipping what is already there:
 #   1. cage (the agent's compositor), ffmpeg, wl-clipboard, tesseract and its
@@ -29,9 +29,8 @@
 #   --binary-only            step 2 only, bare included (what the plugin's launcher runs)
 #   --bare-only              bare only (what the plugin's launcher and hook run)
 #   --uninstall              remove the binary, the registrations and offstage's state
-#   OFFSTAGE_VERSION=vX.Y.Z  pin a release (default: the latest)
-#   OFFSTAGE_FROM_SOURCE=1|0 build with go (1) or download (0); default 1 in a
-#                            checkout, 0 elsewhere
+#   OFFSTAGE_VERSION=vX.Y.Z  pin a release (default: the latest stable)
+#   OFFSTAGE_FROM_SOURCE=1  build from source with Go
 #   OFFSTAGE_BIN_DIR=DIR     where the binary goes (default ~/.local/bin)
 #   OFFSTAGE_RELEASE_BASE=URL  where the assets are fetched from (tests; default
 #                            the GitHub release of the version)
@@ -144,31 +143,132 @@ build_from_source() {
   (cd "$src" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/hexadecimil/offstage/internal/version.Version=$(git -C "$src" describe --tags --always --dirty 2>/dev/null || echo source)" -o "$BIN_DIR/offstage" ./cmd/offstage)
 }
 
-install_binary() {
-  mkdir -p "$BIN_DIR"
-  local from_source=0; is_checkout && from_source=1
-  if [ "${OFFSTAGE_FROM_SOURCE:-$from_source}" = 1 ]; then build_from_source || die "build failed"; return; fi
-  local version=${OFFSTAGE_VERSION:-} a tmp
-  a=$(arch)
-  if [ -z "$version" ]; then version=$(latest_version) || true; fi
-  if [ -z "$version" ]; then
-    warn "no release of $REPO found; building from source"
-    build_from_source || die "no release of $REPO and no go toolchain to build it: install go, or OFFSTAGE_VERSION=vX.Y.Z"
+payload_ok() {
+  local dir=$1 a=$2 output asset digest actual
+  for output in offstage bare-mcp bare-drive; do
+    asset=$output-linux-$a
+    [ -x "$dir/$output" ] || return 1
+    digest=$(awk -F '\t' -v asset="$asset" '$1=="asset" && $2==asset { print $3 }' "$dir/release.tsv") || return 1
+    actual=$(sha256sum < "$dir/$output") || return 1
+    [ "${actual%% *}" = "$digest" ] || return 1
+  done
+}
+
+# Install a verified payload beside the public symlink. Only a missing
+# manifest returns 3, so a bad manifest cannot fall back to a legacy install.
+install_payload() (
+  local tag=$1 a=$2 base=$3
+  local scratch status manifest release_dir stage previous bare bare_base asset output url digest actual
+  scratch=$(mktemp -d) || die "cannot create a download directory"
+  stage=
+  trap 'if [ -n "$stage" ] && [ "$(readlink "$release_dir/current" 2>/dev/null)" != "${stage##*/}" ]; then rm -rf -- "$stage"; fi; rm -rf -- "$scratch"' EXIT
+  manifest=$scratch/release.tsv
+  if ! status=$(curl -sSL -o "$manifest" -w '%{http_code}' "$base/release.tsv"); then
+    case "$base" in file://*) [ -e "${base#file://}/release.tsv" ] || return 3 ;; esac
+    die "could not fetch the release manifest for $tag"
+  fi
+  [ "$status" != 404 ] || return 3
+  case "$status:$base" in 200:* | 000:file://*) ;; *) die "release manifest for $tag returned HTTP $status" ;; esac
+
+  # The tag and format are single-valued. Reject duplicate asset rows.
+  awk -F '\t' -v tag="$tag" '
+    $1 == "format" { formats++; if (NF != 2 || $2 != "1") bad = 1 }
+    $1 == "offstage" { tags++; if (NF != 2 || $2 != tag) bad = 1 }
+    $1 == "commit" { commits++; if (NF != 2 || length($2) != 40 || $2 !~ /^[0-9a-f]+$/) bad = 1 }
+    $1 == "bare" { versions++; if (NF != 2 || $2 !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) bad = 1 }
+    $1 == "asset" {
+      if (NF != 3 || length($3) != 64 || $3 !~ /^[0-9a-f]+$/ || seen[$2]++) bad = 1
+    }
+    END { if (bad || formats != 1 || tags != 1 || commits != 1 || versions != 1) exit 1 }
+  ' "$manifest" || die "invalid release manifest for $tag"
+  bare=$(awk -F '\t' '$1=="bare" { print $2 }' "$manifest")
+  bare_base=${OFFSTAGE_BARE_RELEASE_BASE:-"https://github.com/$BARE_REPO/releases/download/$bare"}
+
+  release_dir=$BIN_DIR/.offstage-releases
+  [ ! -L "$release_dir" ] || die "release store is a symlink: $release_dir"
+  mkdir -m 0700 -p "$release_dir" || die "cannot create release store"
+  exec 9>"$release_dir/install.lock" || die "cannot open the install lock"
+  flock -w 30 9 || die "another offstage installation is in progress"
+  [ ! -d "$BIN_DIR/offstage" ] || die "$BIN_DIR/offstage is a directory"
+  previous=$(readlink "$release_dir/current" 2>/dev/null || true)
+  if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ] &&
+    cmp -s "$manifest" "$release_dir/current/release.tsv" && payload_ok "$release_dir/current" "$a"; then
+    say "offstage $tag and Bare $bare already installed"
     return
   fi
+  stage=$(mktemp -d "$release_dir/payload-$tag.XXXXXXXX") || die "cannot stage $tag"
+  say "verifying offstage $tag and Bare $bare for linux/$a"
+  for output in offstage bare-mcp bare-drive; do
+    asset=$output-linux-$a
+    case $output in offstage) url=$base ;; *) url=$bare_base ;; esac
+    digest=$(awk -F '\t' -v asset="$asset" '$1=="asset" && $2==asset { print $3 }' "$manifest")
+    [ -n "$digest" ] || die "no checksum for $asset in the release manifest"
+    curl -fsSL -o "$stage/$output" "$url/$asset" || die "could not fetch $asset"
+    actual=$(sha256sum < "$stage/$output") || die "could not check $asset"
+    [ "${actual%% *}" = "$digest" ] || die "checksum mismatch for $asset"
+    chmod 0755 "$stage/$output" || die "could not stage $asset"
+  done
+  [ "$("$stage/offstage" version)" = "$tag" ] || die "offstage binary did not report $tag"
+  install -m 0600 "$manifest" "$stage/release.tsv" || die "could not save the release manifest"
+
+  # A single current link selects all three executables. Existing processes
+  # keep using their old directory and the binaries that were tested with it.
+  if [ -n "$previous" ] && payload_ok "$release_dir/current" "$a"; then
+    ln -s "$previous" "$stage/previous" || die "could not stage the previous link"
+    mv -Tf "$stage/previous" "$release_dir/previous" || die "could not retain the previous payload"
+  fi
+  ln -s "${stage##*/}" "$stage/current" || die "could not stage the current link"
+  ln -s '.offstage-releases/current/offstage' "$stage/entry" || die "could not stage the entry point"
+  mv -Tf "$stage/current" "$release_dir/current" || die "could not select the new payload"
+  if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ]; then
+    unlink "$stage/entry" || true
+  elif ! mv -Tf "$stage/entry" "$BIN_DIR/offstage"; then
+    if [ -n "$previous" ]; then
+      ln -s "$previous" "$stage/restore" && mv -Tf "$stage/restore" "$release_dir/current"
+    else
+      unlink "$release_dir/current"
+    fi
+    die "could not update $BIN_DIR/offstage"
+  fi
+  stage=
+  say "installed $BIN_DIR/offstage ($tag, Bare $bare)"
+)
+
+install_binary() {
+  mkdir -p "$BIN_DIR"
+  local version=${OFFSTAGE_VERSION:-} a base status tmp
+  if [ "${OFFSTAGE_FROM_SOURCE:-0}" = 1 ]; then
+    build_from_source || die "build failed"
+    install_bare
+    return
+  fi
+  a=$(arch)
+  if [ -z "$version" ]; then version=$(latest_version) || true; fi
+  [ -n "$version" ] || die "no stable release of $REPO; set OFFSTAGE_VERSION to install a beta"
+  [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "invalid release version: $version"
+  [ "${OFFSTAGE_NO_BARE:-0}" != 1 ] || die "Bare is required; OFFSTAGE_NO_BARE is no longer supported"
   VERSION=$version
-  if [ -x "$BIN_DIR/offstage" ] && [ "$("$BIN_DIR/offstage" version 2>/dev/null)" = "$version" ]; then
-    say "offstage $version already in $BIN_DIR"; return
+  base=${OFFSTAGE_RELEASE_BASE:-"https://github.com/$REPO/releases/download/$version"}
+  if install_payload "$version" "$a" "$base"; then
+    return
+  else
+    status=$?
   fi
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
-  local base=${OFFSTAGE_RELEASE_BASE:-"https://github.com/$REPO/releases/download/$version"}
-  say "downloading offstage $version for linux/$a"
-  if ! curl -fsSL -o "$tmp/offstage-linux-$a" "$base/offstage-linux-$a" || ! curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"; then
-    warn "download failed"; build_from_source || die "no release for $version and no go toolchain to build from source"; return
+  [[ $status = 3 && $version == *-* ]] || die "could not install $version; the current install was kept"
+
+  # Older prereleases predate the manifest. Keep their explicit install path.
+  if [ ! -x "$BIN_DIR/offstage" ] || [ "$("$BIN_DIR/offstage" version 2>/dev/null)" != "$version" ]; then
+    tmp=$(mktemp -d)
+    say "downloading legacy prerelease $version for linux/$a"
+    curl -fsSL -o "$tmp/offstage-linux-$a" "$base/offstage-linux-$a" &&
+      curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" ||
+      die "could not download legacy prerelease $version"
+    (cd "$tmp" && sha256sum -c --ignore-missing --quiet SHA256SUMS) ||
+      die "checksum mismatch for offstage-linux-$a: not installing"
+    install -m 0755 "$tmp/offstage-linux-$a" "$BIN_DIR/offstage"
+    rm -rf -- "$tmp"
   fi
-  (cd "$tmp" && sha256sum -c --ignore-missing --quiet SHA256SUMS) || die "checksum mismatch for offstage-linux-$a: not installing"
-  install -m 0755 "$tmp/offstage-linux-$a" "$BIN_DIR/offstage"
-  say "installed $BIN_DIR/offstage ($("$BIN_DIR/offstage" version))"
+  install_bare
 }
 
 # _install_bare TMPDIR: downloads, verifies and installs bare-mcp and bare-drive.
@@ -402,16 +502,22 @@ while [ $# -gt 0 ]; do
   shift
 done
 case $mode in
-  binary) install_binary; install_bare; write_config ;;
-  bare) install_bare ;;
+  binary) install_binary; write_config ;;
+  bare)
+    if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ]; then
+      OFFSTAGE_VERSION=$("$BIN_DIR/offstage" version)
+      install_binary
+    else
+      install_bare
+    fi
+    ;;
   uninstall) uninstall ;;
   install)
     [ "$(uname -s)" = Linux ] || die "offstage runs on Linux with Hyprland"
     have Hyprland || warn "Hyprland not found in PATH; offstage needs a running Hyprland to do anything"
     install_packages
-    drop_old_name
     install_binary
-    install_bare
+    drop_old_name
     write_config
     check_path
     register_agents

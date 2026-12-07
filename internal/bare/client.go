@@ -21,7 +21,17 @@ func Find() (string, error) {
 		suffix = ".exe"
 	}
 	exe, _ := os.Executable()
-	for _, dir := range append([]string{filepath.Dir(exe)}, filepath.SplitList(os.Getenv("PATH"))...) {
+	return find(filepath.Dir(exe), suffix, os.Getenv("PATH"))
+}
+
+func find(installed, suffix, path string) (string, error) {
+	dirs := []string{installed}
+	// A manifest pins both executables to this payload. A loose browser on
+	// PATH must not make a damaged managed payload look healthy.
+	if _, err := os.Stat(filepath.Join(installed, "release.tsv")); os.IsNotExist(err) {
+		dirs = append(dirs, filepath.SplitList(path)...)
+	}
+	for _, dir := range dirs {
 		server := filepath.Join(dir, "bare-mcp"+suffix)
 		driver := filepath.Join(dir, "bare-drive"+suffix)
 		if executable(server) && executable(driver) {

@@ -64,6 +64,7 @@ func init() {
 		{"version", "print the version", runVersion, false},
 		{"record", "record a screen or the desktop to MP4 (start, stop, status)", runRecord, false},
 		{"clip", "read or write the clipboard of a screen", runClip, false},
+		{"checkpoint", "store a named frame of a screen, or compare it across two runs (capture, compare)", runCheckpoint, false},
 		{"snapshot", "list the elements of a screen as text with refs", runSnapshot, false},
 		{"act", "act on an element by its ref (re-reads the screen first)", runAct, false},
 		{"find", "find elements by name or value, optionally waiting", runFind, false},
