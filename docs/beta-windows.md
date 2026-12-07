@@ -1,7 +1,6 @@
 # offstage beta guide: Windows
 
-This guide is for the Windows tester of the closed offstage beta. Thank you
-for testing. Please read it once before you install.
+This guide is for the public Windows beta.
 
 On Windows, the bundled Bare browser runs headlessly. It opens no desktop window. Native apps run on a `windows-apps` screen (see Known limits).
 Headed Chrome is available as an opt-in mode. It runs on a private Windows
@@ -14,7 +13,7 @@ real Windows hardware. Anything about GPU or hardware behavior is not verified.
 
 - Windows 11, x64.
 - An agent that speaks MCP. Claude Code is the main target.
-- A beta key from Arjun (see "Beta key").
+- A beta key is optional. It lets you send diagnostic reports to the beta relay.
 
 You need no admin rights. The installer changes no system setting. It installs
 Bare and its driver. Chrome is not required. Recording is unavailable.
@@ -26,23 +25,26 @@ this.
 
 ## Install (beta build)
 
-The Bare browser migration is unreleased. The commands below still pin the
-previous beta. Use the migration release version after it is published.
+The Windows installer starts new installs on the beta channel. Use
+`-Channel stable` to select the latest stable release tag. Windows is still
+in beta on both channels. Once a release is installed, the installer keeps
+its channel unless you specify a different channel or pin a release.
 
-The beta is a pre-release. The installer skips pre-releases unless you pin the
-version. Set `OFFSTAGE_VERSION`. Run this in PowerShell:
+Set `OFFSTAGE_VERSION` to install an exact release. Older prereleases such
+as `v0.11.0-beta.22` require a pin because they predate `release.tsv`.
 
 ```
-$env:OFFSTAGE_VERSION = 'v0.11.0-beta.22'
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/beta/install.ps1))) -Agents none
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1))) -Channel beta -Agents none
 ```
 
-The installer puts `offstage.exe` in `%LOCALAPPDATA%\offstage\bin`. It checks
-the download against the published SHA256SUMS. It writes the configuration with
-the defaults. `-Agents none` keeps it from registering offstage with Claude
-Code: the plugin below does that, and two registrations would give the agent
-two offstage servers. To use offstage with Codex as well, name it, for example
-`-Agents codex`.
+The installer puts the four executables in `%LOCALAPPDATA%\offstage\bin`.
+The manifest supplies the Bare version and the checksum of each executable.
+The installer checks every file before replacing the installed files. For an
+older pinned prerelease with no manifest, it uses the published SHA256SUMS.
+It keeps existing configuration and browser profiles.
+
+`-Agents none` leaves registration to the Claude Code plugin. To register
+Offstage with Codex as well, use `-Agents codex`.
 
 The installer does not put `offstage.exe` on your PATH. The commands in this
 guide need it there. Run this once in PowerShell, then open a new terminal:
@@ -73,14 +75,17 @@ Then, in Claude Code:
 ```
 
 The plugin pins the beta build. Its launcher (`bin\offstage-mcp.cmd`) runs
-`install.ps1 -BinaryOnly` when the installed binary is not the pinned version.
+`install.ps1 -BinaryOnly` to verify or repair the pinned payload. Managed
+releases update through the installer as a unit. If you selected a stable
+release, the launcher verifies or repairs that exact release.
 
 Turn on auto-update once, so that new betas arrive by themselves. In Claude
 Code, run `/plugin`, open the **Marketplaces** tab, select `offstage-mrwick1`
 and select **Enable auto-update**. Claude Code then checks the marketplace
 in each session, a few minutes after your first message. When it finds a new
 beta, it shows `Plugin updated: offstage`. The next start of Claude Code loads
-the new plugin, and the plugin installs the matching offstage binary.
+the new plugin, and the plugin installs the matching Offstage binary for
+beta-channel installs.
 
 To update at once instead, run `claude plugin update offstage@offstage-mrwick1`
 in a terminal, then restart Claude Code.
@@ -141,16 +146,19 @@ The agent calls `report_issue` when offstage itself fails:
 The agent does not report bugs in the app under test, wrong arguments, or an
 action that the guard blocked on purpose. It files one report per problem.
 
-The installer and each Claude Code session start add a short reporting rule to
-`~/.claude/CLAUDE.md` and to `~/.codex/AGENTS.md`, when those directories
-exist. The rule tells the agent to file at once and to continue its task. It
-sits between `<!-- offstage:beta-reporting` markers. offstage never changes
-text outside the markers. A symlinked file is never edited: `offstage doctor`
-warns, and `offstage agent-rule print` shows the block to add by hand.
-`offstage agent-rule remove` takes the block out, and the uninstaller does too.
+A manual `report_issue` call saves a local preview. The agent shows you the
+preview and file list. After you agree, the agent queues that saved bundle
+with `preview_id` and `confirmed: true` in the same MCP session. After a
+restart, use the CLI to review and send a saved preview.
 
-After a crash, the next tool result tells the agent that crash files wait. The
-agent then files a report with the crash files.
+With `report.diagnostics = true` and `report.agent_rule = true`, offstage
+can add a reporting rule to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`.
+offstage keeps the rule between `<!-- offstage:beta-reporting` markers and
+skips symlinked files. Use `offstage agent-rule print` to see the rule or
+`offstage agent-rule remove` to remove it.
+
+After a crash, the next tool result tells the agent that crash files wait.
+A crash preview includes the files when `report.logs = true`.
 
 You can also file a report yourself:
 
@@ -159,8 +167,9 @@ offstage report --title "Screenshot is black" --expected "the page shows" --actu
 ```
 
 `--area` is one of `crash`, `isolation-leak`, `install`, `desktop` or `bare` (a problem with the bare browser server,
-`bare-mcp`). Only
-`--title` is required.
+`bare-mcp`). Only `--title` is required. The command saves a preview.
+Use `offstage report list` to find its ID, `offstage report inspect ID` to
+review it, and `offstage report send ID --yes` to send that copy.
 
 Reports go to a relay at `https://beta.mrwick.dev`. The relay files them in a
 private tracker. You get no tracker account. Each report gets an ID such as
@@ -168,18 +177,21 @@ private tracker. You get no tracker account. Each report gets an ID such as
 
 ## What a report holds and what is removed
 
-A report is a zip bundle. It holds:
+A report is a zip bundle. It can hold:
 
 - `trace.jsonl`: the tool calls on the screen, in order. The calls carry
   arguments, results and error codes.
 - `env.txt`: the offstage version, OS, agent client name, Bare browser binary
   and your `config.toml`.
 - `session-trace.jsonl`: the tool calls of the whole agent session, up to 500.
-- `blocks.jsonl`: the failed tool calls of the session, up to 200.
-- `logs/`: the last 200 lines of up to 6 logs of the screen.
-- `snapshot.txt` and `screenshot.png`: the element tree and a screenshot of the
-  agent screen. Never of your own desktop.
-- `crashes/`: crash files, only for a crash report.
+- With `report.logs = true`, `blocks.jsonl` contains up to 200 failed tool
+  calls from the session and their error text.
+- With `report.logs = true`, `logs/` and `log.txt` contain native logs
+  and app output. Bare diagnostics, network and console logs, and the Bare
+  journal also require this setting.
+- With `report.images = true`, MCP reports can include an element tree and
+  a screenshot of the agent screen.
+- With `report.logs = true`, a crash report can include `crashes/`.
 
 Before the bundle leaves your machine, offstage removes:
 
@@ -206,17 +218,21 @@ with the defaults, run `offstage config`.
 ```
 [report]
 url = "https://beta.mrwick.dev"
+diagnostics = false
 confirm = false
-screenshots = true
+images = false
+logs = false
 agent_rule = true
 ```
 
 | Key | Default | Effect |
 |---|---|---|
 | `url` | `https://beta.mrwick.dev` | The relay. Do not change it. |
-| `confirm` | `false` | `true`: the agent shows you the report and sends it only after you agree. |
-| `screenshots` | `true` | `false`: reports carry no screenshot and no element tree. |
-| `agent_rule` | `true` | `false`: the next session start removes the reporting rule from the instruction files. |
+| `diagnostics` | `false` | Enables automatic reports, the agent rule, and the daily beta ping. |
+| `confirm` | `false` | Turn on to disable automatic reports while diagnostics are enabled. Manual reports always require approval. |
+| `images` | `false` | Includes screenshots and snapshots in MCP reports. |
+| `logs` | `false` | Includes native logs, app output, Bare diagnostics and journals, and crash files. |
+| `agent_rule` | `true` | Keeps the reporting rule when diagnostics are enabled. |
 
 Build a report and see it without sending it:
 
@@ -225,9 +241,10 @@ offstage report --title "test" --dry-run
 ```
 
 The command prints the report text and the file list. It also prints the folder
-of the bundle. A dry run is never sent.
+of the bundle. Only an explicit send can send a CLI preview.
 
-Send the reports that waited (no key, or the relay was down):
+Retry previously approved reports. Legacy reports stay on disk until you
+explicitly send or discard them:
 
 ```
 offstage report flush
@@ -241,13 +258,11 @@ offstage report status OFS-12
 
 ## Turning reports off
 
-Two settings reduce what a report carries:
+Set `diagnostics = false` and restart the MCP server to stop new automatic
+reports. Previously approved reports can still retry. Use `images = false`
+and `logs = false` to limit what new bundles include.
 
-- `screenshots = false` removes the screenshot and the element tree.
-- `confirm = true` makes the agent show each report to you first.
-
-Without a beta key, nothing is sent. Reports only queue in
-`%LOCALAPPDATA%\offstage\reports`.
+Without a beta key, approved reports wait in the local queue.
 
 To stop sending reports completely, delete the key:
 
@@ -273,10 +288,10 @@ Report a Bare problem with `report_issue`, area `bare`.
 
 ## Uninstall
 
-Run the installer again with `-Uninstall`:
+Run the installer again with `-Uninstall`. This removes the managed payload and MCP registrations. Saved settings and browser profiles stay.
 
 ```
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/beta/install.ps1))) -Uninstall
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1))) -Uninstall
 ```
 
 It removes the offstage registration from Claude Code and Codex, the binary and

@@ -42,27 +42,45 @@ outdated() {
   case "$have" in *-g[0-9a-f]*) return 1 ;; v[0-9]* | source) ;; *) return 1 ;; esac
   [ "$have" != "$want" ] && { [ "$have" = source ] || older "$have" "$want"; }
 }
+# Stable builds update only from an explicit installer invocation. A beta
+# plugin must never replace stable, and an update hold survives restarts.
+can_auto_install() {
+  local have
+  [ ! -e "$(dirname "$1")/.offstage-releases/hold" ] || return 1
+  have=$("$1" version 2>/dev/null | head -1) || return 1
+  case "$have:$want" in
+    source:*) return 0 ;;
+    v*-*:v*-*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 # Sourced by tests/launcher_semver_test.sh: stop after the functions.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 bin=$(find_bin || true)
 if [ -z "$bin" ]; then
   echo "offstage: first run, installing the binary ($want)" >&2
 elif outdated "$bin"; then
-  echo "offstage: the plugin moved to $want, updating the binary" >&2
-  bin=
+  if can_auto_install "$bin"; then
+    echo "offstage: the plugin moved to $want, updating the binary" >&2
+    bin=
+  else
+    echo "offstage: $want is available; use the installer to change versions" >&2
+  fi
 fi
 if [ -z "$bin" ]; then
   # The plugin cache has go.mod but is not a checkout: download the release.
-  OFFSTAGE_VERSION=${OFFSTAGE_VERSION:-$want} OFFSTAGE_FROM_SOURCE=${OFFSTAGE_FROM_SOURCE:-0} \
+  pin=${OFFSTAGE_VERSION:-}
+  if [ -z "$pin" ] && [[ $want = *-* ]]; then pin=$want; fi
+  OFFSTAGE_VERSION=$pin OFFSTAGE_FROM_SOURCE=${OFFSTAGE_FROM_SOURCE:-0} \
     bash "$root/install.sh" --binary-only \
     || { echo "offstage: could not install the binary; from a terminal: bash $root/install.sh" >&2; exit 1; }
   bin=$(find_bin || true)
   [ -n "$bin" ] || { echo "offstage: binary still not found after installing" >&2; exit 1; }
 fi
 # An existing offstage binary can outlive a removed browser dependency.
-browser_dir=$(dirname "$bin")
+browser_dir=$(dirname "$(readlink -f "$bin")")
 if [ ! -x "$browser_dir/bare-mcp" ] || [ ! -x "$browser_dir/bare-drive" ]; then
-  OFFSTAGE_BIN_DIR="$browser_dir" bash "$root/install.sh" --bare-only >&2 \
+  OFFSTAGE_BIN_DIR="$(dirname "$bin")" bash "$root/install.sh" --bare-only >&2 \
     || { echo "offstage: could not install required Bare" >&2; exit 1; }
 fi
 exec "$bin" mcp

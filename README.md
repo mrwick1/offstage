@@ -1,6 +1,16 @@
 # offstage
 
-A caged desktop for AI agents on Hyprland.
+A separate desktop for coding agents on Hyprland. The stable Linux release
+supports x86-64 Arch, Omarchy, openSUSE Tumbleweed, Ubuntu 26.04 LTS, and
+Debian 13. Windows remains in beta.
+
+Launch native apps on a virtual screen, drive the bundled Bare browser, and
+save repeatable tests. Open a mirror to watch. You can take control in the
+mirror and return the same screen to the agent.
+
+Offstage directs routine app input to the agent screen. Apps run with your
+user permissions. Use it with agents and apps you trust. See
+[Security](SECURITY.md) for the isolation and diagnostic boundaries.
 
 offstage was called hyprcage before 0.10. To move an existing install, remove
 the old plugin (`/plugin uninstall hyprcage@hyprcage-mrwick1`), install the new
@@ -22,7 +32,7 @@ any other MCP client.
 ## Browser
 
 Bare is the bundled browser. Installation requires both `bare-mcp` and
-`bare-drive`, downloaded from the newest Bare release with checksum verification.
+`bare-drive`, verified against the Bare version in the Offstage release manifest.
 A missing or invalid download fails installation. Chrome is not required.
 
 The offstage MCP server exposes Bare's native tools as `browser_*`:
@@ -79,7 +89,10 @@ curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/main/install.sh | 
 |---|---|
 | `--agents claude,codex,gemini,cursor,windsurf,opencode` | register only these agents (default: every agent found) |
 | `--agents none` | register no agent |
-| `--uninstall` | remove the binary, the registrations, offstage's state and its configuration |
+| `--channel stable` or `--channel beta` | select a release channel; a managed install keeps its channel by default |
+| `--rollback` | switch to the previous verified Linux release and hold updates |
+| `--uninstall` | remove the installed binaries and agent registrations; keep saved state and settings |
+| `--uninstall --purge` | also delete Offstage configuration, state, and data |
 | `OFFSTAGE_VERSION=v0.1.0` | install that release instead of the latest |
 | `OFFSTAGE_FROM_SOURCE=1` | build with Go instead of downloading |
 
@@ -89,7 +102,32 @@ To pin the script itself to a version as well, fetch it from the tag:
 curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.1.0/install.sh | OFFSTAGE_VERSION=v0.1.0 bash
 ```
 
-**From source** (Go ≥ 1.24)
+**Ubuntu and Debian (x86-64)**
+
+The installer uses a verified Cage build for each distribution.
+For desktop features, start Offstage from a Hyprland session. On Ubuntu 26.04
+LTS, install Hyprland from the Ubuntu archive. On Debian 13, enable
+[trixie-backports](https://backports.debian.org/Instructions/) and install
+the tested compositor and libraries:
+
+```sh
+sudo apt update
+sudo apt install hyprland/trixie-backports libxkbcommon0/trixie-backports \
+  libwayland-server0/trixie-backports libwayland-client0/trixie-backports
+```
+
+Use a kernel with graphics driver support. In the Debian cloud VM, the
+regular `linux-image-amd64` kernel supplied the VirtIO GPU driver after a
+reboot. Headless browser workflows do not need a Hyprland session.
+
+Install the latest stable release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.11.3/install.sh | bash
+offstage doctor
+```
+
+**From source** (Go ≥ 1.27)
 
 ```
 git clone https://github.com/mrwick1/offstage && cd offstage
@@ -97,24 +135,24 @@ make build && install -Dm755 offstage ~/.local/bin/offstage
 offstage setup && offstage config && offstage doctor
 ```
 
-## Windows
+## Windows preview
 
 Windows runs the bundled Bare browser headlessly by default. You can opt in to
 headed Chrome on a private Windows desktop if Chrome is installed. Desktop
 tools and recording are unavailable on Windows.
 
-Install from PowerShell. It needs no admin rights and changes no system
-setting:
+Install the Windows beta from PowerShell. It needs no admin rights.
 
 ```
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1)))
 ```
 
-The script puts `offstage.exe` in `%LOCALAPPDATA%\offstage\bin`, writes the
-configuration to `%APPDATA%\offstage` and registers the MCP server with Claude
-Code and Codex. Options go after the script block, for example `-Agents none`,
-`-BinaryOnly` or `-Uninstall`. `OFFSTAGE_VERSION=v0.9.0` pins a release. The
-Claude Code plugin also works: its launcher runs the same script.
+The script verifies the four Windows executables against `release.tsv` before
+it installs them in `%LOCALAPPDATA%\offstage\bin`. It writes the configuration
+to `%APPDATA%\offstage` and registers the MCP server with Claude Code and Codex.
+Use `-Channel stable` to select the latest stable tag or set
+`$env:OFFSTAGE_VERSION` to pin a specific tag. Older prereleases without a
+manifest require a pin. The Claude Code plugin launcher uses the same script.
 
 - **Tools**: the `browser_*` tools and `report_issue`, plus the native app
   tools below.
@@ -156,6 +194,13 @@ skips the step. Only the Claude Code plugin carries session hooks, which
 close an agent's screens the moment its session ends. Elsewhere, the safety
 timer closes them within 15 minutes.
 
+On Linux, the installer uses the Offstage plugin when Claude Code exposes its
+MCP server in the current project. Otherwise, it can add a user-scoped
+`offstage` entry. The installer keeps existing entries. If both entries
+appear in `claude mcp list`, inspect the direct entry with
+`claude mcp get offstage`. If it is an old user registration you want to
+retire, run `claude mcp remove --scope user offstage`.
+
 ## Usage
 
 The agent gets `screen_create`, `app_launch`, `screenshot`, `click`, `type`,
@@ -189,10 +234,19 @@ refused as for `act`.
 
 A screen normally opens a mirror window on one of your spare workspaces, 6
 to 9 by default. Switch to it with your usual workspace binding to watch the
-agent live. Nothing you do there reaches the agent: the mirror shows the
-screen and relays nothing back, so clicking or typing in it does nothing.
-`offstage mirror <screen>` opens or closes that window at any time. Every
-tool has a command-line twin: `offstage create`, `launch`, `shot`, `click`,
+agent live. The mirror starts in **View only**. On Linux, focus the mirror
+and press **F8** to take control of its cage. Wait for **Control on**. Move,
+click, scroll and type in the focused mirror. Clipboard contents stay on
+their own side.
+
+Press **F8** again to return the same screen and apps to the agent. Leaving
+the mirror releases held keys and buttons and pauses local input. The agent
+stays paused until handback. Screenshots and snapshots still work. If the
+mirror exits during takeover, run `offstage mirror -recover <screen>` to
+return the screen after the controller exits. You can also destroy it.
+
+`offstage mirror <screen>` opens the window. Use `-close` when it is in
+view-only mode. Every tool has a command-line twin: `offstage create`, `launch`, `shot`, `click`,
 `type`, `destroy`, `mirror`, `list`, `config`, `doctor`, `snapshot`, `act`,
 `find`.
 
@@ -225,6 +279,28 @@ An agent saves a manual check as a test with `browser_save_test` (`path` of a
 calls of the session and the `expect` lines the agent passed. Typed text stays
 out of the file: `fill` lines use `${TEXT_N}`, so pass those as `vars` (or
 `--var TEXT_1=...` to `offstage test`).
+
+### Offline review
+
+Pass `--html FILE` to `offstage test` to write a private HTML review with a
+status for each test and the line and reason category of known failures.
+
+```sh
+offstage test tests/ --html review.html \
+  --before-checkpoint baseline/home --after-checkpoint candidate/home
+```
+
+For native app steps, pass `report_path` to the `steps` MCP tool. Its review
+includes the status of each step, including steps skipped after a failure.
+Use `before_checkpoint` and `after_checkpoint` to select images in that tool.
+
+The run keeps its test failure status when export fails. The report requires
+a new `.html` file in an existing directory. It opens offline and keeps test
+and step names, status, and failure categories. Raw
+commands and traces stay in their original outputs. Each optional `RUN/NAME`
+must identify an existing checkpoint owned by the calling session. A missing,
+foreign, or oversized checkpoint appears as unavailable. Selected images
+are embedded in the file. Review their contents before sharing the file.
 
 ## Configuration
 

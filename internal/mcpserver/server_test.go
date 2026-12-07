@@ -63,7 +63,7 @@ func TestToolsRegistered(t *testing.T) {
 		"screenshot", "click", "double_click", "move", "scroll", "drag", "type", "key", "wait", "batch", "setup",
 		"record_start", "record_stop", "clipboard_get", "clipboard_set", "read_selection",
 		"desktop_windows", "desktop_focus", "desktop_move", "desktop_type", "desktop_key", "desktop_workspace",
-		"snapshot", "act", "steps", "find", "watch", "read_page", "notify_list", "notify_act", "notify_wait", "report_issue", "browser_save_test", "task_create", "task_inspect", "task_launch", "task_close", "task_wait", "condition_wait", "condition_cursor", "task_timeline"}
+		"snapshot", "act", "steps", "find", "watch", "read_page", "notify_list", "notify_act", "notify_wait", "report_issue", "browser_save_test", "task_create", "task_inspect", "task_launch", "task_close", "task_wait", "condition_wait", "condition_cursor", "task_timeline", "checkpoint_capture", "checkpoint_compare"}
 	got := map[string]*mcp.Tool{}
 	for _, tl := range res.Tools {
 		got[tl.Name] = tl

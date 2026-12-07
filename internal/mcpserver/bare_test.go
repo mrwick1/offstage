@@ -144,6 +144,7 @@ func TestBareBrowser(t *testing.T) {
 		t.Fatalf("last block %s, want browser_snapshot screen_not_found", lines[len(lines)-1])
 	}
 	// Three failures of one tool on one screen in a row file an automatic report.
+	s.cfg.Report.Diagnostics = true
 	autoEnabled = true
 	defer func() { autoEnabled = false }()
 	for range autoStreak {

@@ -62,7 +62,11 @@ func TestCrashReportCarriesRedactedCrashFiles(t *testing.T) {
 	if p == "" {
 		t.Fatal("no crash file")
 	}
-	b, err := Build(Request{Title: "server crashed", Area: "crash"})
+	defaultBundle, err := Build(Request{Title: "server crashed", Area: "crash"})
+	if err != nil || len(defaultBundle.Crashes) != 0 {
+		t.Fatalf("default crash report: %v, %v", defaultBundle, err)
+	}
+	b, err := Build(Request{Title: "server crashed", Area: "crash", Logs: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +89,7 @@ func TestCrashReportCarriesRedactedCrashFiles(t *testing.T) {
 	if !found {
 		t.Fatal("no crash file in the bundle")
 	}
-	if other, _ := Build(Request{Title: "slow click"}); len(other.Crashes) != 0 {
+	if other, _ := Build(Request{Title: "slow click", Logs: true}); len(other.Crashes) != 0 {
 		t.Error("a report with another area took the crash files")
 	}
 	ClearCrashes(b.Crashes)

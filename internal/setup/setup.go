@@ -19,8 +19,33 @@ import (
 	"github.com/hexadecimil/offstage/internal/sysd"
 )
 
-// OCRData is the path of the English language data of tesseract.
-const OCRData = "/usr/share/tessdata/eng.traineddata"
+// HasEnglishOCR checks Tesseract's configured language data directory.
+func HasEnglishOCR() bool {
+	out, _ := exec.Command("tesseract", "--list-langs").Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "eng" {
+			return true
+		}
+	}
+	return false
+}
+
+// CageExecutable returns the compositor pinned beside the running Offstage binary.
+// Unmanaged installations use the distro or user binary on PATH.
+func CageExecutable() (string, error) {
+	exe, err := os.Executable()
+	if err == nil {
+		dir := filepath.Dir(exe)
+		if _, err := os.Stat(filepath.Join(dir, "cage.asset")); !os.IsNotExist(err) {
+			cage, err := exec.LookPath(filepath.Join(dir, "cage"))
+			if err != nil {
+				return "", fmt.Errorf("managed Cage is missing or unusable: %w", err)
+			}
+			return cage, nil
+		}
+	}
+	return exec.LookPath("cage")
+}
 
 // Package is one package offstage needs. Binary in PATH, or File on disk
 // when File is set, proves that the package is present.
@@ -32,13 +57,18 @@ var Packages = []Package{
 	{Package: "ffmpeg", Binary: "ffmpeg"},        // recording
 	{Package: "wl-clipboard", Binary: "wl-copy"}, // clipboard of a screen
 	{Package: "tesseract", Binary: "tesseract"},  // OCR snapshot source
-	{Package: "tesseract-data-eng", File: OCRData},
+	{Package: "tesseract-data-eng"},
 }
 
 // zypperNames maps the pacman package names that differ on openSUSE.
 var zypperNames = map[string]string{
 	"tesseract":          "tesseract-ocr",
 	"tesseract-data-eng": "tesseract-ocr-traineddata-english",
+}
+
+var aptNames = map[string]string{
+	"tesseract":          "tesseract-ocr",
+	"tesseract-data-eng": "tesseract-ocr-eng",
 }
 
 // Report says what Run found and did.
@@ -55,6 +85,12 @@ type Report struct {
 func Missing() []string {
 	var out []string
 	for _, p := range Packages {
+		if p.Package == "tesseract-data-eng" {
+			if !HasEnglishOCR() {
+				out = append(out, p.Package)
+			}
+			continue
+		}
 		var err error
 		if p.File != "" {
 			_, err = os.Stat(p.File)
@@ -69,23 +105,27 @@ func Missing() []string {
 }
 
 // InstallArgv returns the command that installs pkgs with the first known
-// package manager on PATH: pacman (Arch) or zypper (openSUSE). pkgs are
-// pacman names; the zypper command uses the openSUSE names.
+// package manager on PATH. Input uses pacman package names.
 func InstallArgv(lookPath func(string) (string, error), pkgs []string) ([]string, error) {
 	if _, err := lookPath("pacman"); err == nil {
 		return append([]string{"pacman", "-S", "--needed", "--noconfirm"}, pkgs...), nil
 	}
+	var argv []string
+	var names map[string]string
 	if _, err := lookPath("zypper"); err == nil {
-		argv := []string{"zypper", "--non-interactive", "install", "--no-recommends"}
-		for _, p := range pkgs {
-			if z, ok := zypperNames[p]; ok {
-				p = z
-			}
-			argv = append(argv, p)
-		}
-		return argv, nil
+		argv, names = []string{"zypper", "--non-interactive", "install", "--no-recommends"}, zypperNames
+	} else if _, err := lookPath("apt-get"); err == nil {
+		argv, names = []string{"apt-get", "install", "-y", "--no-install-recommends"}, aptNames
+	} else {
+		return nil, errors.New("no known package manager (pacman, zypper, or apt-get): install " + strings.Join(pkgs, " and ") + " by hand")
 	}
-	return nil, errors.New("no known package manager (pacman or zypper): install " + strings.Join(pkgs, " and ") + " by hand")
+	for _, p := range pkgs {
+		if name, ok := names[p]; ok {
+			p = name
+		}
+		argv = append(argv, p)
+	}
+	return argv, nil
 }
 
 // ManualCommand is what the human can run themselves.

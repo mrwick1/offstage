@@ -167,7 +167,8 @@ type Client struct {
 
 	// wantInput records that this connection may drive input; the virtual
 	// devices are created on first use, not at connection time.
-	wantInput bool
+	wantInput    bool
+	privateInput bool // suppress wire logs on local input connections
 }
 
 // newClient wraps an already connected socket.
@@ -738,7 +739,7 @@ func (c *Client) send(id uint32, op int, args ...any) {
 		return
 	}
 	m := &spec.Requests[op]
-	if wlDebug {
+	if wlDebug && !c.privateInput {
 		fmt.Fprintf(os.Stderr, "wl-> %s#%d.%s %v\n", obj.iface, id, m.Name, args)
 	}
 	buf, fds, err := encodeMessage(id, m, args)
@@ -901,7 +902,7 @@ func (c *Client) dispatch(id uint32, op int, body []byte) error {
 	if err != nil {
 		return fmt.Errorf("wl: %s.%s: %w", obj.iface, m.Name, err)
 	}
-	if wlDebug {
+	if wlDebug && !c.privateInput {
 		fmt.Fprintf(os.Stderr, "wl<- %s#%d.%s %v\n", obj.iface, id, m.Name, args)
 	}
 	if obj.handler == nil {

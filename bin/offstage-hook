@@ -2,11 +2,14 @@
 # Hook shim shipped in the plugin: runs the offstage hook when the binary is
 # there and stays silent otherwise (the first session after installing the
 # plugin can start before the MCP launcher has fetched the binary).
-# On session-start it also checks, at most once an hour, whether the beta
-# branch pins another plugin version, and starts the update in the background.
-# Once a day it brings bare to its newest release in the background.
+# On session start it checks the installed release channel at most once an hour.
 root=$(cd "$(dirname "$0")/.." && pwd)
 note=
+bin=$(command -v offstage 2>/dev/null || true)
+[ -z "$bin" ] && [ -x "$HOME/.local/bin/offstage" ] && bin=$HOME/.local/bin/offstage
+# Git Bash on Windows: the user-level install of install.ps1.
+[ -z "$bin" ] && [ -n "${LOCALAPPDATA:-}" ] && [ -x "$(cygpath -u "$LOCALAPPDATA" 2>/dev/null)/offstage/bin/offstage.exe" ] \
+  && bin=$(cygpath -u "$LOCALAPPDATA")/offstage/bin/offstage.exe
 if [ "${1:-}" = session-start ] && [ -z "${OFFSTAGE_NO_UPDATE_CHECK:-}" ]; then
   state=${XDG_STATE_HOME:-$HOME/.local/state}/offstage
   now=$(date +%s)
@@ -18,42 +21,48 @@ if [ "${1:-}" = session-start ] && [ -z "${OFFSTAGE_NO_UPDATE_CHECK:-}" ]; then
   }
   ver() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -1; }
   have=$(ver < "$root/.claude-plugin/plugin.json")
-  if due daily-check 86400; then
-    # Beta testers tell the relay once a day that they use offstage: the
-    # version and the platform, nothing else.
+  installed=
+  if [ -n "$bin" ]; then installed=$("$bin" version 2>/dev/null | head -1); fi
+  if [[ $installed =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then have=${installed#v}; fi
+  if [[ $have = *-* ]] && due daily-check 86400; then
+    # Beta testers who set report.diagnostics = true tell the relay once a
+    # day that they use offstage: the version and the platform, nothing
+    # else. A beta key alone is not consent.
     cfg=${XDG_CONFIG_HOME:-}
     [ -z "$cfg" ] && [ -n "${APPDATA:-}" ] && cfg=$(cygpath -u "$APPDATA" 2>/dev/null)
     key=${OFFSTAGE_BETA_KEY:-$(cat "${cfg:-$HOME/.config}/offstage/beta-key" 2>/dev/null)}
-    if [ -n "$key" ] && [ -n "$have" ]; then
+    if [ -n "$key" ] && [ -n "$have" ] && [ -n "$bin" ] &&
+      "$bin" report enabled >/dev/null 2>&1; then
       case $(uname -s) in MINGW* | MSYS* | CYGWIN*) os=windows ;; *) os=linux ;; esac
       (printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -m 5 -o /dev/null -H @- \
         -H 'Content-Type: application/json' -d "{\"version\":\"$have\",\"platform\":\"$os\"}" \
         https://beta.mrwick.dev/v1/ping >/dev/null 2>&1 &)
     fi
-    # The installer compares checksums: a current bare costs one small download.
-    case $(uname -s) in
-      MINGW* | MSYS* | CYGWIN*) (powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$root/install.ps1")" -BareOnly </dev/null >/dev/null 2>&1 &) ;;
-      *) (bash "$root/install.sh" --bare-only </dev/null >/dev/null 2>&1 &) ;;
-    esac
   fi
   if due update-check 3600; then
-    latest=$(curl -fsS -m 2 https://raw.githubusercontent.com/mrwick1/offstage/beta/.claude-plugin/plugin.json 2>/dev/null | ver)
-    # The beta branch pins the current beta; any other version is stale.
-    if [ -n "$latest" ] && [ -n "$have" ] && [ "$latest" != "$have" ]; then
-      if command -v claude >/dev/null 2>&1; then
-        (claude plugin update offstage@offstage-mrwick1 </dev/null >/dev/null 2>&1 &)
-        note="offstage $latest is out (this session runs $have). It is being installed now and applies after /reload-plugins or a relaunch."
-      else
-        note="offstage $latest is out (this session runs $have). Run: claude plugin update offstage@offstage-mrwick1, then /reload-plugins."
-      fi
-    fi
+    case $have in
+      *-*)
+        latest=$(curl -fsS -m 2 https://raw.githubusercontent.com/mrwick1/offstage/beta/.claude-plugin/plugin.json 2>/dev/null | ver)
+        if [[ $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.]+$ ]] && [ "$latest" != "$have" ]; then
+          if command -v claude >/dev/null 2>&1; then
+            (claude plugin update offstage@offstage-mrwick1 </dev/null >/dev/null 2>&1 &)
+            note="offstage $latest is out (this session runs $have). It is being installed now and applies after /reload-plugins or a relaunch."
+          else
+            note="offstage $latest is out (this session runs $have). Run: claude plugin update offstage@offstage-mrwick1, then /reload-plugins."
+          fi
+        fi
+        ;;
+      *)
+        url=$(curl -fsSLI -m 2 -o /dev/null -w '%{url_effective}' https://github.com/mrwick1/offstage/releases/latest 2>/dev/null)
+        latest=${url##*/tag/v}
+        if [[ $have =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $latest =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+          [ "$latest" != "$have" ] && [ "$(printf '%s\n' "$have" "$latest" | sort -V | tail -1)" = "$latest" ]; then
+          note="offstage $latest is available (this session runs $have). Run the Offstage installer to update."
+        fi
+        ;;
+    esac
   fi
 fi
-bin=$(command -v offstage 2>/dev/null || true)
-[ -z "$bin" ] && [ -x "$HOME/.local/bin/offstage" ] && bin=$HOME/.local/bin/offstage
-# Git Bash on Windows: the user-level install of install.ps1.
-[ -z "$bin" ] && [ -n "${LOCALAPPDATA:-}" ] && [ -x "$(cygpath -u "$LOCALAPPDATA" 2>/dev/null)/offstage/bin/offstage.exe" ] \
-  && bin=$(cygpath -u "$LOCALAPPDATA")/offstage/bin/offstage.exe
 rc=0
 [ -n "$bin" ] && { "$bin" "$@" >/dev/null; rc=$?; }
 [ -n "$note" ] && printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s Tell the human once."}}\n' "$note" "$note"

@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -22,7 +23,7 @@ func TestReportIssueType(t *testing.T) {
 	s.cfg = config.Fallback()
 	s.cfg.Report.Confirm = true
 	preview := func(in reportIn) string {
-		res, err := s.reportIssue(in)
+		res, err := s.reportIssue(in, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,8 +50,19 @@ func TestReportIssueQueuesWithoutWaitingForTheRelay(t *testing.T) {
 	s := &Server{}
 	s.cfg = config.Fallback()
 	s.cfg.Report.URL = relay.URL
+	s.cfg.Report.Diagnostics = true
+	preview, err := s.reportIssue(reportIn{Title: "slow relay", Type: "doubt"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		ID string `json:"preview_id"`
+	}
+	if err := json.Unmarshal([]byte(resultText(preview)), &saved); err != nil || saved.ID == "" {
+		t.Fatalf("preview: %s, %v", resultText(preview), err)
+	}
 	start := time.Now()
-	res, err := s.reportIssue(reportIn{Title: "slow relay", Type: "doubt"})
+	res, err := s.reportIssue(reportIn{PreviewID: saved.ID, Confirmed: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

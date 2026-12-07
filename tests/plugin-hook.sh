@@ -12,11 +12,22 @@ cp "$here/bin/offstage-hook" "$tmp/plugin/bin/"
 printf '{\n  "version": "0.11.0-beta.9"\n}\n' > "$tmp/plugin/.claude-plugin/plugin.json"
 cat > "$tmp/stub/curl" <<EOF
 #!/bin/sh
-case "\$*" in *v1/ping*) echo "\$*" > $tmp/ping-args; cat > $tmp/ping-stdin; exit 0 ;; esac
+case "\$*" in
+  *v1/ping*) echo "\$*" > $tmp/ping-args; cat > $tmp/ping-stdin; exit 0 ;;
+  *releases/latest*) printf 'https://github.com/mrwick1/offstage/releases/tag/v%s' "\$(cat $tmp/latest)"; exit 0 ;;
+esac
 printf '{\n  "version": "%s"\n}\n' "\$(cat $tmp/latest)"
 EOF
 printf '#!/bin/sh\necho "$*" >> %s/claude-ran\n' "$tmp" > "$tmp/stub/claude"
-printf '#!/bin/sh\necho "$*" >> %s/offstage-ran\necho noise\n' "$tmp" > "$tmp/stub/offstage"
+cat > "$tmp/stub/offstage" <<'STUB'
+#!/bin/sh
+if [ "$*" = 'report enabled' ]; then
+  grep -q '^diagnostics = true' "$HOME/.config/offstage/config.toml"
+  exit $?
+fi
+echo "$*" >> "$XDG_STATE_HOME/../offstage-ran"
+echo noise
+STUB
 chmod +x "$tmp/stub/"*
 run() { HOME=$tmp/home XDG_STATE_HOME=$tmp/home/state PATH=$tmp/stub:/usr/bin:/bin \
   bash "$tmp/plugin/bin/offstage-hook" session-start </dev/null; }
@@ -26,7 +37,7 @@ echo 0.11.0-beta.10 > "$tmp/latest"
 out=$(run); sleep 0.5
 python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"systemMessage\"].startswith(\"offstage 0.11.0-beta.10 is out\")" "$out" || fail "no update note: $out"
 grep -q 'plugin update offstage@offstage-mrwick1' "$tmp/claude-ran" || fail "claude plugin update did not run"
-grep -q session-start "$tmp/offstage-ran" || fail "the offstage hook did not run"
+grep -q session-start "$tmp/home/offstage-ran" || fail "the offstage hook did not run"
 [ ! -e "$tmp/ping-args" ] || fail "pinged without a beta key"
 
 rm "$tmp/claude-ran"; out=$(run); sleep 0.5
@@ -41,6 +52,11 @@ rm -r "$tmp/home/state" "$tmp/claude-ran"; echo 0.11.0-beta.9 > "$tmp/latest"; o
 [ -z "$out" ] && [ ! -e "$tmp/claude-ran" ] || fail "updated to the same version"
 
 mkdir -p "$tmp/home/.config/offstage"; echo osk_test > "$tmp/home/.config/offstage/beta-key"
+# A beta key and an old config are not consent: no ping without report.diagnostics.
+printf '[report]\nscreenshots = true\nagent_rule = true\n' > "$tmp/home/.config/offstage/config.toml"
+rm -r "$tmp/home/state"; out=$(run); sleep 0.5
+[ ! -e "$tmp/ping-args" ] || fail "pinged with a key and an old config"
+printf '[report]\ndiagnostics = true # opt in\n' > "$tmp/home/.config/offstage/config.toml"
 rm -r "$tmp/home/state"; out=$(run); sleep 0.5
 grep -q 'https://beta.mrwick.dev/v1/ping' "$tmp/ping-args" || fail "no ping"
 grep -q '"version":"0.11.0-beta.9","platform":"linux"' "$tmp/ping-args" || fail "ping body: $(cat "$tmp/ping-args")"
@@ -52,4 +68,12 @@ rm "$tmp/ping-args"; echo $(( $(date +%s) - 3700 )) > "$tmp/home/state/offstage/
 out=$(run); sleep 0.5
 [ ! -e "$tmp/ping-args" ] || fail "pinged twice in one day"
 
+printf '{\n  "version": "0.11.0"\n}\n' > "$tmp/plugin/.claude-plugin/plugin.json"
+printf '0.11.1\n' > "$tmp/latest"
+echo 0 > "$tmp/home/state/offstage/update-check"
+touch "$tmp/claude-ran"
+before=$(wc -l < "$tmp/claude-ran")
+out=$(run)
+grep -q '0.11.1 is available' <<< "$out" || fail "missing stable update notice"
+[ "$before" = "$(wc -l < "$tmp/claude-ran")" ] || fail "stable started an automatic update"
 echo PASS

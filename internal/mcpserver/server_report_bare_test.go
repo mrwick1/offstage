@@ -70,19 +70,19 @@ func reportServer(t *testing.T, f *reportFakeBare) *Server {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	cfg := config.Default()
-	cfg.Report.Confirm = false
+	cfg.Report.Images, cfg.Report.Logs = true, true
 	s := newServer(cfg)
 	s.bare = map[string]*mcp.ClientSession{"": cs}
 	s.bareSessionHints = map[string]string{"": "one"}
 	return s
 }
 
-// queuedBundle returns the files of the one report in the queue.
-func queuedBundle(t *testing.T, queue string) map[string]string {
+// savedReportFiles returns the files of the one report under root.
+func savedReportFiles(t *testing.T, root string) map[string]string {
 	t.Helper()
-	zips, _ := filepath.Glob(filepath.Join(queue, "*", "bundle.zip"))
+	zips, _ := filepath.Glob(filepath.Join(root, "*", "bundle.zip"))
 	if len(zips) != 1 {
-		t.Fatalf("queued bundles: %v", zips)
+		t.Fatalf("saved bundles: %v", zips)
 	}
 	data, err := os.ReadFile(zips[0])
 	if err != nil {
@@ -104,11 +104,10 @@ func queuedBundle(t *testing.T, queue string) map[string]string {
 
 func TestReportCarriesLiveBareSession(t *testing.T) {
 	s := reportServer(t, &reportFakeBare{})
-	queue := t.TempDir()
-	if _, err := s.fileReport(reportIn{Title: "bare broke", Area: "bare"}, queue); err != nil {
+	if _, err := s.reportIssue(reportIn{Title: "bare broke", Area: "bare"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	files := queuedBundle(t, queue)
+	files := savedReportFiles(t, report.PreviewDir())
 	for _, n := range []string{"diagnose.txt", "network.txt", "console.txt", "snapshot.txt", "screenshot.png", "sessions.txt"} {
 		if files["bare/"+n] == "" {
 			t.Errorf("bare/%s missing", n)
@@ -127,11 +126,10 @@ func TestReportCarriesLiveBareSession(t *testing.T) {
 func TestReportSkipsPeekOnOldBare(t *testing.T) {
 	f := &reportFakeBare{rejectPeek: true}
 	s := reportServer(t, f)
-	queue := t.TempDir()
-	if _, err := s.fileReport(reportIn{Title: "bare broke"}, queue); err != nil {
+	if _, err := s.reportIssue(reportIn{Title: "bare broke"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	files := queuedBundle(t, queue)
+	files := savedReportFiles(t, report.PreviewDir())
 	if !strings.Contains(files["notes.txt"], "bare network: skipped, Bare too old for peek") {
 		t.Errorf("notes: %q", files["notes.txt"])
 	}
@@ -148,15 +146,14 @@ func TestReportDoesNotWaitForSlowBare(t *testing.T) {
 	bareReportTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { bareReportTimeout = old })
 	s := reportServer(t, &reportFakeBare{blockDiag: true})
-	queue := t.TempDir()
 	start := time.Now()
-	if _, err := s.fileReport(reportIn{Title: "bare hangs"}, queue); err != nil {
+	if _, err := s.reportIssue(reportIn{Title: "bare hangs"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if d := time.Since(start); d > 12*time.Second {
 		t.Errorf("report took %v", d)
 	}
-	files := queuedBundle(t, queue)
+	files := savedReportFiles(t, report.PreviewDir())
 	if !strings.Contains(files["notes.txt"], "bare diagnose:") {
 		t.Errorf("notes: %q", files["notes.txt"])
 	}
@@ -167,10 +164,10 @@ func TestReportDoesNotWaitForSlowBare(t *testing.T) {
 
 func TestReportWithNonCageScreenUsesBareSession(t *testing.T) {
 	s := reportServer(t, &reportFakeBare{})
-	if _, err := s.reportIssue(reportIn{Title: "bare broke", Screen: "no-such-screen"}); err != nil {
+	if _, err := s.reportIssue(reportIn{Title: "bare broke", Screen: "no-such-screen"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	files := queuedBundle(t, report.QueueDir())
+	files := savedReportFiles(t, report.PreviewDir())
 	notes := files["notes.txt"]
 	if !strings.Contains(notes, "screen no-such-screen is not a cage screen; used Bare session one") || strings.Contains(notes, "screen_not_found") {
 		t.Errorf("notes: %q", notes)

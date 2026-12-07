@@ -90,7 +90,7 @@ func TestSymlinksAreSkipped(t *testing.T) {
 }
 
 func TestBlockAsksForBackgroundReports(t *testing.T) {
-	for _, want := range []string{"report_issue", "Do not ask the human", "doubt", "suggestion", "Never report the app under test"} {
+	for _, want := range []string{"report_issue", "Show the preview and file list to the human", "preview_id", "confirmed: true", "doubt", "suggestion", "Never report the app under test"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("block lacks %q", want)
 		}

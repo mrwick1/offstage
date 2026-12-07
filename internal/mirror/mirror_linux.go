@@ -25,10 +25,11 @@ type buffer struct {
 
 // Mirror is one running mirror.
 type Mirror struct {
-	rec  *registry.Screen
-	opts Options
-	cage *wl.Client
-	win  *wl.Window
+	rec     *registry.Screen
+	opts    Options
+	cage    *wl.Client
+	win     *wl.Window
+	control control
 
 	pool    *wl.ShmPool
 	poolW   uint32 // frame geometry the pool was made for
@@ -60,11 +61,11 @@ func Run(rec *registry.Screen, opts Options) int {
 		opts.Log = func(string, ...any) {}
 	}
 	m := &Mirror{rec: rec, opts: opts, first: true, wanted: true}
+	defer m.close()
 	if err := m.open(); err != nil {
 		opts.Log("mirror: %v", err)
 		return ExitError
 	}
-	defer m.close()
 	code := m.loop()
 	opts.Log("mirror: exit %d after %d frames", code, m.shown)
 	return code
@@ -75,7 +76,11 @@ func (m *Mirror) open() error {
 	if err != nil {
 		return fmt.Errorf("screen %s has no inner socket", m.rec.Name)
 	}
-	m.cage, err = wl.ConnectCapture(inner["WAYLAND_DISPLAY"])
+	m.control.display = inner["WAYLAND_DISPLAY"]
+	if m.control.display == "" {
+		return fmt.Errorf("screen %s has no inner socket", m.rec.Name)
+	}
+	m.cage, err = wl.ConnectCapture(m.control.display)
 	if err != nil {
 		return fmt.Errorf("connecting to cage: %w", err)
 	}
@@ -91,6 +96,10 @@ func (m *Mirror) open() error {
 	m.win.OnClose = func() {}
 	if err := m.win.Start(); err != nil {
 		return fmt.Errorf("mapping the window: %w", err)
+	}
+	m.listen()
+	if err := m.updateBanner(); err != nil {
+		return err
 	}
 	m.opts.Log("mirror: opened, configured=%v size=%dx%d", m.win.IsConfigured(), m.win.Configured.W, m.win.Configured.H)
 	// A self pipe carries SIGTERM into the poll loop, so that the mirror
@@ -111,6 +120,12 @@ func (m *Mirror) open() error {
 }
 
 func (m *Mirror) close() {
+	// Only a completed handback removes the marker. On exit, release
+	// input, then leave any lease for explicit recovery.
+	_ = m.control.stopInput()
+	if m.control.keymap != nil {
+		m.control.keymap.Close()
+	}
 	if m.sigW != 0 {
 		_ = unix.Close(m.sigW)
 		_ = unix.Close(m.sigR)
@@ -122,19 +137,20 @@ func (m *Mirror) close() {
 	if m.cage != nil {
 		m.cage.Close()
 	}
-	_ = os.Remove(screen.MirrorPath(m.rec.Name))
+	if st, alive := screen.ReadMirror(m.rec.Name); alive && st.PID == os.Getpid() {
+		_ = os.Remove(screen.MirrorPath(m.rec.Name))
+	}
 }
 
-// onConfigure records the window size the compositor gave and, on the first
-// one, fullscreens the window and publishes the sidecar. The frame is
-// scaled to this size by the viewport in ShowFrame; a zero size (the
-// compositor leaving the choice to us) means the screen's own size.
+// onConfigure lays out the mirror for the compositor's latest size and
+// publishes the sidecar on the first configure.
 func (m *Mirror) onConfigure(w, h int) {
 	m.opts.Log("mirror: onConfigure %dx%d", w, h)
 	if w == 0 || h == 0 {
 		w, h = m.rec.Width, m.rec.Height
 	}
 	m.winW, m.winH = w, h
+	m.win.Resize(w, h)
 	if !m.placed {
 		m.placed = true
 		start, _ := session.ProcStart(os.Getpid())
@@ -148,19 +164,31 @@ func (m *Mirror) loop() int {
 		{Fd: int32(m.cage.Fd()), Events: unix.POLLIN},
 		{Fd: int32(m.win.Client().Fd()), Events: unix.POLLIN},
 		{Fd: int32(m.sigR), Events: unix.POLLIN},
+		{Fd: -1, Events: unix.POLLIN},
 	}
 	for {
 		if m.win.Closed() {
 			return ExitClosed
 		}
+		if err := m.updateBanner(); err != nil {
+			return ExitHumanGone
+		}
 		timeout := m.kick()
+		fds[3].Fd = -1
+		if in := m.control.input; in != nil {
+			if err := in.Flush(); err != nil {
+				m.opts.Log("mirror: control: %v", err)
+				return ExitCageGone
+			}
+			fds[3].Fd = int32(in.Fd())
+		}
 		if err := m.cage.Flush(); err != nil {
 			return ExitCageGone
 		}
 		if err := m.win.Client().Flush(); err != nil {
 			return ExitHumanGone
 		}
-		fds[0].Revents, fds[1].Revents, fds[2].Revents = 0, 0, 0
+
 		n, err := unix.Poll(fds, timeout)
 		if err != nil && !errors.Is(err, unix.EINTR) {
 			return ExitError
@@ -174,6 +202,12 @@ func (m *Mirror) loop() int {
 		if fds[0].Revents != 0 {
 			if err := m.cage.DispatchPending(); err != nil {
 				m.opts.Log("mirror: cage: %v", err)
+				return ExitCageGone
+			}
+		}
+		if fds[3].Revents != 0 && m.control.input != nil {
+			if err := m.control.input.DispatchPending(); err != nil {
+				m.opts.Log("mirror: control: %v", err)
 				return ExitCageGone
 			}
 		}

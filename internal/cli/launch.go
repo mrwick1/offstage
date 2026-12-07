@@ -39,6 +39,11 @@ func runLaunch(e *Env) int {
 	if err != nil {
 		return e.fail(err)
 	}
+	release, err := screen.Gate(rec.Name)
+	if err != nil {
+		return e.fail(err)
+	}
+	defer release()
 	extra := map[string]string{}
 	for _, kv := range envs {
 		k, v, ok := strings.Cut(kv, "=")

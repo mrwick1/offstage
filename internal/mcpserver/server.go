@@ -53,14 +53,16 @@ const bareLoop = `Bare loop: browser_open (unique session), browser_snapshot or 
 `
 
 // reportNote tells the agent when to file a beta report, on every platform.
-const reportNote = `Beta: call report_issue once per problem when offstage misbehaves (an unexplained error, false success, a touch on the human's desktop, cursor or focus, a crash). Type doubt when unsure how to use offstage, suggestion for a missing tool or option, feedback once after heavy use. Never for the app under test, bad arguments or a guard block.`
+const reportNote = `Beta: call report_issue once per problem when offstage misbehaves (an unexplained error, false success, a touch on the human's desktop, cursor or focus, a crash). Type doubt when unsure how to use offstage, suggestion for a missing tool or option, feedback once after heavy use. Show the preview to the human. After they agree, call report_issue with its preview_id and confirmed:true in the same session. Never for the app under test, bad arguments or a guard block.`
 
 // Server holds the per-session state.
 type Server struct {
-	bareSessionHints map[string]string // guarded by hintMu
+	bareSessionHints map[string]string        // guarded by hintMu
+	reportPreviews   map[string]reportPreview // guarded by mu
 	cfg              config.Config
 	mu               sync.Mutex // one tool at a time: the Wayland client is single-threaded
 	ctx              *screen.Ctx
+	mutating         *mutationTarget // bound for one native call under mu
 	// tables holds one ref table per screen instance (tableKey), guarded by mu.
 	tables map[string]*perceive.Table
 	// devtools holds one DevTools session per screen instance (tableKey), guarded by mu.
@@ -220,19 +222,27 @@ func (s *Server) hypr() (*screen.Ctx, error) {
 // owner, touches the heartbeat and opens its Wayland connection, or the
 // Browser of a headless screen, on demand.
 func (s *Server) resolve(name string, withWL bool) (*registry.Screen, screen.Surface, error) {
-	c, err := s.hypr()
-	if err != nil {
-		return nil, nil, err
+	var rec *registry.Screen
+	if target := s.mutating; target != nil && (name == target.request || (target.record != nil && name == target.record.Name)) {
+		if target.resolveErr != nil {
+			return nil, nil, target.resolveErr
+		}
+		rec = target.record
+	} else {
+		c, err := s.hypr()
+		if err != nil {
+			return nil, nil, err
+		}
+		id := session.Current()
+		rec, err = screen.Resolve(c, name, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := screen.CheckOwner(rec, id); err != nil {
+			return nil, nil, err
+		}
+		_ = registry.Touch(rec.Name)
 	}
-	id := session.Current()
-	rec, err := screen.Resolve(c, name, id)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := screen.CheckOwner(rec, id); err != nil {
-		return nil, nil, err
-	}
-	_ = registry.Touch(rec.Name)
 	if !withWL {
 		return rec, nil, nil
 	}
@@ -504,6 +514,14 @@ func tool[In any](s *Server, srv *mcp.Server, name, desc string, h handler[In]) 
 	add(srv, name, desc, func(in In) (*mcp.CallToolResult, []audit.Option, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if nativeMutators[name] {
+			// Held for the whole call, a batch included: a takeover waits for it.
+			release, err := s.gateScreen(in)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer release()
+		}
 		var opts []audit.Option
 		if t := s.targets(name, in); t != nil {
 			opts = append(opts, audit.WithTarget(t))
@@ -552,6 +570,12 @@ func add[In any](srv *mcp.Server, name, desc string, h func(In) (*mcp.CallToolRe
 
 // addContext preserves request cancellation for handlers that wait outside the UI lock.
 func addContext[In any](srv *mcp.Server, name, desc string, h func(context.Context, In) (*mcp.CallToolResult, []audit.Option, error), servers ...*Server) {
+	addRequest(srv, name, desc, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, []audit.Option, error) {
+		return h(ctx, in)
+	}, servers...)
+}
+
+func addRequest[In any](srv *mcp.Server, name, desc string, h func(context.Context, *mcp.CallToolRequest, In) (*mcp.CallToolResult, []audit.Option, error), servers ...*Server) {
 	if !available(name) {
 		return
 	}
@@ -559,7 +583,7 @@ func addContext[In any](srv *mcp.Server, name, desc string, h func(context.Conte
 		func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 			start := time.Now()
 			metadata := timelineMetadata(in)
-			res, opts, err := safely(name, func(in In) (*mcp.CallToolResult, []audit.Option, error) { return h(ctx, in) }, in)
+			res, opts, err := safely(name, func(in In) (*mcp.CallToolResult, []audit.Option, error) { return h(ctx, req, in) }, in)
 			opts = append(opts, audit.WithDuration(time.Since(start)))
 			opts = append(opts, metadata...)
 			failed := err
@@ -627,6 +651,7 @@ func (s *Server) register(srv *mcp.Server) {
 	s.registerConditions(srv)
 	s.registerScreenConditions(srv)
 	s.registerTimeline(srv)
+	s.registerCheckpoint(srv)
 }
 
 // --- handlers ---------------------------------------------------------------

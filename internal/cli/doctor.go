@@ -62,10 +62,10 @@ func runDoctor(e *Env) int {
 		switch ok, st := agentrule.Present(p); {
 		case ok:
 			add("agent rule", "ok", p)
-		case st == agentrule.Symlink && cfg.Report.AgentRule:
+		case st == agentrule.Symlink && cfg.Report.RuleOn():
 			add("agent rule", "warn", p+" is a symlink, so offstage does not edit it; add the block from `offstage agent-rule print` by hand")
-		case !cfg.Report.AgentRule:
-			add("agent rule", "ok", p+" (off by report.agent_rule)")
+		case !cfg.Report.RuleOn():
+			add("agent rule", "ok", p+" (off: needs report.diagnostics and report.agent_rule)")
 		default:
 			add("agent rule", "warn", p+" lacks the beta reporting rule; run `offstage agent-rule install`")
 		}
@@ -139,7 +139,13 @@ func runDoctor(e *Env) int {
 			add(bin, "ok", p)
 		}
 	}
-	tool("cage", "fail", "the agent's compositor; `offstage setup` installs it")
+	if cage, err := setup.CageExecutable(); err != nil {
+		add("cage", "fail", err.Error())
+	} else if out, err := exec.Command(cage, "-v").CombinedOutput(); err != nil {
+		add("cage", "fail", cage+" could not start: "+strings.TrimSpace(string(out)))
+	} else {
+		add("cage", "ok", cage)
+	}
 	tool("ffmpeg", "warn", "recording needs it; `offstage setup` installs it")
 	tool("wl-copy", "warn", "the screen clipboard needs wl-clipboard; `offstage setup` installs it")
 	if cfg.AudioEnabled {
@@ -158,10 +164,10 @@ func runDoctor(e *Env) int {
 		}
 	}
 	tool("tesseract", "warn", "the OCR snapshot source needs it; `offstage setup` installs it")
-	if _, err := os.Stat(perceive.OCRData); err != nil {
-		add("ocr data", "warn", "no "+perceive.OCRData+"; run offstage setup")
+	if !setup.HasEnglishOCR() {
+		add("ocr data", "warn", "Tesseract has no English data. Run offstage setup")
 	} else {
-		add("ocr data", "ok", perceive.OCRData)
+		add("ocr data", "ok", "Tesseract lists English (eng)")
 	}
 
 	if len(setup.Missing()) > 0 {

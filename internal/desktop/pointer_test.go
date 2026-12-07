@@ -66,7 +66,7 @@ func fakePointer(t *testing.T, locked bool, monitors string) (Pointer, *fakeWL, 
 		case "j/monitors":
 			return monitors
 		case "j/clients":
-			return `[{"address":"0xa","workspace":{"id":1}},{"address":"0xb","workspace":{"id":7}}]`
+			return `[{"address":"0xa","workspace":{"id":1}},{"address":"0xb","workspace":{"id":7}},{"address":"0xc","class":"offstage-mirror","workspace":{"id":1},"at":[500,300],"size":[400,300]}]`
 		case "j/cursorpos":
 			return `{"x":11,"y":22}`
 		}
@@ -170,5 +170,18 @@ func TestPointerLogicalExtent(t *testing.T) {
 	}
 	if !slices.Equal(*log, []string{"move 1280,100 in 3200x1200"}) {
 		t.Errorf("log %q, want 1280,100 in 3200x1200", *log)
+	}
+}
+
+// Desktop inputs must not activate or drive a mirror, even when a caller
+// supplies only desktop coordinates.
+func TestDesktopInputRefusesMirror(t *testing.T) {
+	p, _, log := fakePointer(t, false, oneMonitor)
+	d := Desktop{H: p.C.H, D: p.D}
+	wantCode(t, "shortcut to mirror", d.Key("0xc", []string{"F8"}), screen.CodeTakeover)
+	wantCode(t, "mirror address", p.Hover("0xc", 600, 350), screen.CodeTakeover)
+	wantCode(t, "mirror coordinates", p.Hover("", 600, 350), screen.CodeTakeover)
+	if len(*log) != 0 {
+		t.Errorf("input reached the mirror: %q", *log)
 	}
 }

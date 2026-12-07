@@ -48,6 +48,25 @@ install.sh            the installer; tools/release-local.sh builds releases
 tests/vm/             the VM test suite
 ```
 
+
+## Release payload
+
+`tools/release-local.sh --dry-run TAG` builds the tagged source and writes the
+assets to `dist/` without publishing. `release.tsv` records the format version,
+Offstage tag and commit, the exact Bare tag from `BARE_VERSION`, and one line
+per asset with its SHA-256 digest. Tabs separate fields. Asset names match the
+published filenames. The Offstage hashes are checked against the built files.
+Bare hashes come from the pinned Bare release's `SHA256SUMS`.
+
+Publish a stable-version tag with `tools/release-local.sh --candidate TAG`.
+That creates a GitHub prerelease with the final version embedded. Test those
+published assets and record their manifest and checksums before changing the
+release to stable. Promote the existing release without rebuilding or
+replacing its assets. The stable installer discovers it after promotion.
+
+Run `bash tests/release-manifest.sh` to check the manifest against local
+fixtures before building a release.
+
 ## Configuration modes
 
 Hyprland 0.56 ships two parsers. The driver is chosen at runtime
@@ -226,3 +245,23 @@ Releases build on this machine. There is no GitHub Actions. Create an annotated 
 Then run `tools/release-local.sh TAG` with HEAD at that tag. The script runs `make dist`, builds `offstage-apps.exe` in a
 .NET 9 container, writes `SHA256SUMS` and runs `gh release create`. The tag body is the release text. A tag with `-` is a
 prerelease. `--dry-run` builds the assets and does not publish.
+
+## Visual checkpoints
+
+`checkpoint_capture` stores one named frame in a run that the caller names. It
+captures only when called. `source: screen` is a native capture of an owned
+screen (the human's desktop is refused). `source: bare` is a screenshot of an
+open Bare session, with `screen` when the browser sits in a cage. The record
+holds run, name, source and the real size of the PNG.
+`checkpoint_compare` returns checkpoint `name` of `run_a` and `run_b` as two
+labeled images, and with `diff: true` the changed-pixel ratio and bounding box
+(`internal/perceive/diff.go`). It refuses frames of different size, missing runs
+or checkpoints, and names that are not 1 to 64 letters, digits, `_` or `-`.
+
+Frames live in `$XDG_STATE_HOME/offstage/checkpoints/<run>/` (mode 0700, files
+0600). The first session that saves into a run owns it; another session cannot
+read or write it. The CLI twin is `offstage checkpoint capture --run R --name N
+<screen>` and `offstage checkpoint compare [--diff] RUN_A RUN_B NAME`. The CLI
+cannot reach Bare sessions, because they live in the MCP server. On Windows the
+tools register like the other screen tools and the store uses `%LocalAppData%`;
+this was not run on Windows.

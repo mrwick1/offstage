@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -181,5 +183,39 @@ func TestStepsSourceDropsOCRPin(t *testing.T) {
 		if got := stepsSource(pin); got != want {
 			t.Errorf("stepsSource(%q) = %q, want %q", pin, got, want)
 		}
+	}
+}
+
+func TestStepsToolHTMLReport(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	path := filepath.Join(t.TempDir(), "review.html")
+	cs := connect(t)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "steps",
+		Arguments: map[string]any{
+			"screen": "nope", "steps": "click role=button\nflip raw-command-secret", "report_path": path,
+		},
+	})
+	if err != nil || !res.IsError || !strings.HasPrefix(text(res), "FAILED line 2: flip raw-command-secret") {
+		t.Fatalf("err=%v res=%+v", err, res)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); !strings.Contains(got, "Line 2") || !strings.Contains(got, "Invalid step") || strings.Contains(got, "raw-command-secret") {
+		t.Fatal(got)
+	}
+
+	// A report write error must preserve the original failed result.
+	res, err = cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "steps",
+		Arguments: map[string]any{
+			"screen": "nope", "steps": "flip x", "report_path": path,
+		},
+	})
+	if err != nil || !res.IsError || !strings.HasPrefix(text(res), "FAILED line 1: flip x") || !strings.Contains(text(res), "HTML review") {
+		t.Fatalf("err=%v res=%+v", err, res)
 	}
 }

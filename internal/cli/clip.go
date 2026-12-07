@@ -46,6 +46,11 @@ func runClip(e *Env) int {
 		if err != nil {
 			return e.fail(err)
 		}
+		release, err := screen.Gate(rec.Name)
+		if err != nil {
+			return e.fail(err)
+		}
+		defer release()
 		if err := screen.ClipboardSet(rec, text); err != nil {
 			return e.fail(err)
 		}

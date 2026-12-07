@@ -49,7 +49,6 @@ func ChooseDesktop(ctx context.Context, c *desktop.Conn, t Target, want string) 
 		}
 		return shifted{src, t.Windows[0].At}, nil
 	}
-	ocrOK := func() bool { _, err := os.Stat(ocrData); return err == nil }
 	ocr := func() Source {
 		addr := ""
 		if len(t.Windows) == 1 {
@@ -67,7 +66,7 @@ func ChooseDesktop(ctx context.Context, c *desktop.Conn, t Target, want string) 
 		return newDesktopATSPI(ctx, t.Windows, t.Named)
 	case "ocr":
 		if !ocrOK() {
-			return nil, screen.Errf(screen.CodeNoSource, "run offstage setup", "no OCR data at %s", ocrData)
+			return nil, screen.Errf(screen.CodeNoSource, "run offstage setup", "Tesseract has no English OCR data")
 		}
 		return ocr(), nil
 	case "auto":

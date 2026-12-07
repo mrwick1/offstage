@@ -3,12 +3,12 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/main/install.sh | bash
 #
-# Run from a checkout, it builds the binary from that source with go.
+# Set OFFSTAGE_FROM_SOURCE=1 in a checkout to build with Go.
 #
 # What it does, in order, skipping what is already there:
 #   1. cage (the agent's compositor), ffmpeg, wl-clipboard, tesseract and its
 #      English data (OCR snapshots), and at-spi2-core (the a11y bus that
-#      snapshots of GTK and Qt apps read), through pacman or zypper. sudo asks
+#      snapshots of GTK and Qt apps read), through pacman, zypper, or APT. sudo asks
 #      for your password once.
 #   2. the offstage binary for this machine, from the GitHub release, checksum
 #      verified against the SHA256SUMS published with it, into ~/.local/bin.
@@ -28,10 +28,12 @@
 #                            or none (default: every agent found on the machine)
 #   --binary-only            step 2 only, bare included (what the plugin's launcher runs)
 #   --bare-only              bare only (what the plugin's launcher and hook run)
-#   --uninstall              remove the binary, the registrations and offstage's state
-#   OFFSTAGE_VERSION=vX.Y.Z  pin a release (default: the latest)
-#   OFFSTAGE_FROM_SOURCE=1|0 build with go (1) or download (0); default 1 in a
-#                            checkout, 0 elsewhere
+#   --channel stable|beta    select a release channel explicitly
+#   --rollback              use the previous verified Linux payload
+#   --uninstall             remove the binaries and agent registrations
+#   --purge                 with --uninstall, remove saved configuration and state
+#   OFFSTAGE_VERSION=vX.Y.Z  pin a release (default: the latest stable)
+#   OFFSTAGE_FROM_SOURCE=1  build from source with Go
 #   OFFSTAGE_BIN_DIR=DIR     where the binary goes (default ~/.local/bin)
 #   OFFSTAGE_RELEASE_BASE=URL  where the assets are fetched from (tests; default
 #                            the GitHub release of the version)
@@ -43,6 +45,8 @@ set -euo pipefail
 REPO=${OFFSTAGE_REPO:-mrwick1/offstage}
 BIN_DIR=${OFFSTAGE_BIN_DIR:-$HOME/.local/bin}
 AGENTS=${OFFSTAGE_AGENTS:-all}
+CHANNEL=
+PURGE=0
 # The bare release: "latest" is the newest one. Keep the default equal to the
 # one in install.ps1.
 BARE_VERSION=${OFFSTAGE_BARE_VERSION:-latest}
@@ -58,7 +62,7 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
 fi
 # package:proof. The proof is a binary in PATH, or a file when it starts with /.
 PACKAGES=(cage:cage ffmpeg:ffmpeg wl-clipboard:wl-copy tesseract:tesseract
-  tesseract-data-eng:/usr/share/tessdata/eng.traineddata
+  tesseract-data-eng:tesseract-eng
   at-spi2-core:/usr/share/dbus-1/services/org.a11y.Bus.service
   libxkbcommon:ldconfig:libxkbcommon.so.0)
 
@@ -81,7 +85,14 @@ missing_packages() {
   local p c; for p in "${PACKAGES[@]}"; do
     c=${p#*:}  # the proof may hold colons: ldconfig:LIB
     case $c in
-      ldconfig:*) PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null | grep -q "${c#ldconfig:}" || echo "${p%%:*}" ;;
+      ldconfig:*)
+        # Read the whole cache so ldconfig can exit without SIGPIPE.
+        PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null |
+          awk -v lib="${c#ldconfig:}" '$1 == lib { found = 1 } END { exit !found }' || echo "${p%%:*}" ;;
+      tesseract-eng)
+        if ! { tesseract --list-langs 2>/dev/null || true; } | grep -x 'eng' >/dev/null; then
+          echo "${p%%:*}"
+        fi ;;
       /*) [ -e "$c" ] || echo "${p%%:*}" ;;
       *) have "$c" || echo "${p%%:*}" ;;
     esac
@@ -98,19 +109,35 @@ zypper_name() {
   esac
 }
 
+apt_name() {
+  case $1 in
+    tesseract) echo tesseract-ocr ;;
+    tesseract-data-eng) echo tesseract-ocr-eng ;;
+    libxkbcommon) echo libxkbcommon0 ;;
+    *) echo "$1" ;;
+  esac
+}
+
 pm_install() {
   if have pacman; then echo "pacman -S --needed --noconfirm"
   elif have zypper; then echo "zypper --non-interactive install --no-recommends"
+  elif have apt-get; then echo "apt-get install -y --no-install-recommends"
   else return 1; fi
 }
 
 install_packages() {
-  local missing pm; mapfile -t missing < <(missing_packages)
-  if [ ${#missing[@]} -eq 0 ]; then say "packages already installed"; return; fi
-  pm=$(pm_install) || die "no pacman or zypper: install ${missing[*]} with your package manager, then rerun"
-  if [ "${pm%% *}" = zypper ]; then
-    local i; for i in "${!missing[@]}"; do missing[i]=$(zypper_name "${missing[i]}"); done
-  fi
+  local -a missing
+  local pm
+  mapfile -t missing < <(missing_packages)
+  if [ -z "${missing[0]:-}" ]; then say "packages already installed"; return; fi
+  pm=$(pm_install) || die "no pacman, zypper, or apt-get: install ${missing[*]} with your package manager, then rerun"
+  local i
+  for i in "${!missing[@]}"; do
+    case ${pm%% *} in
+      zypper) missing[i]=$(zypper_name "${missing[i]}") ;;
+      apt-get) missing[i]=$(apt_name "${missing[i]}") ;;
+    esac
+  done
   say "installing ${missing[*]} (sudo will ask for your password)"
   if sudo -n true 2>/dev/null || [ -t 0 ]; then
     sudo $pm "${missing[@]}" || die "package install failed"
@@ -131,6 +158,22 @@ latest_version() {
   case $url in */tag/*) echo "${url##*/tag/}" ;; *) return 1 ;; esac
 }
 
+latest_beta() {
+  curl -fsSL "https://raw.githubusercontent.com/$REPO/beta/.claude-plugin/plugin.json" \
+    | sed -n 's/.*"version": *"\([^"]*\)".*/v\1/p' | head -1
+}
+
+# A managed install retains the channel of its selected tag.
+installed_channel() {
+  if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ] &&
+     grep -q $'^offstage\tv[0-9].*-.*$' "$BIN_DIR/.offstage-releases/current/release.tsv"; then
+    echo beta
+  else
+    echo stable
+  fi
+}
+
+
 # is_checkout reports whether SRC_DIR is a offstage source checkout.
 is_checkout() { [ -f "$SRC_DIR/go.mod" ] && [ -f "$SRC_DIR/cmd/offstage/main.go" ]; }
 
@@ -144,31 +187,190 @@ build_from_source() {
   (cd "$src" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/hexadecimil/offstage/internal/version.Version=$(git -C "$src" describe --tags --always --dirty 2>/dev/null || echo source)" -o "$BIN_DIR/offstage" ./cmd/offstage)
 }
 
-install_binary() {
-  mkdir -p "$BIN_DIR"
-  local from_source=0; is_checkout && from_source=1
-  if [ "${OFFSTAGE_FROM_SOURCE:-$from_source}" = 1 ]; then build_from_source || die "build failed"; return; fi
-  local version=${OFFSTAGE_VERSION:-} a tmp
-  a=$(arch)
-  if [ -z "$version" ]; then version=$(latest_version) || true; fi
-  if [ -z "$version" ]; then
-    warn "no release of $REPO found; building from source"
-    build_from_source || die "no release of $REPO and no go toolchain to build it: install go, or OFFSTAGE_VERSION=vX.Y.Z"
+clear_hold() {
+  if [ "$mode" != bare ] && [ -e "$1/hold" ]; then unlink "$1/hold" || true; fi
+}
+
+cage_asset() {
+  [ "$2" = amd64 ] && [ -r /etc/os-release ] || return 0
+  local id version asset
+  id=$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')
+  version=$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')
+  case "$id:$version" in
+    ubuntu:26.04) asset=cage-ubuntu-26.04-amd64 ;;
+    debian:13) asset=cage-debian-13-amd64 ;;
+    *) return 0 ;;
+  esac
+  if awk -F '\t' -v name="$asset" '$1=="asset" && $2==name {found=1} END {exit !found}' "$1"; then
+    printf '%s\n' "$asset"
+  fi
+}
+
+asset_digest() {
+  awk -F '\t' -v asset="$2" '$1=="asset" && $2==asset {print $3}' "$1"
+}
+
+asset_ok() {
+  local digest actual
+  digest=$(asset_digest "$1" "$2") || return 1
+  actual=$(sha256sum < "$3") || return 1
+  [ "${actual%% *}" = "$digest" ]
+}
+
+payload_ok() {
+  local dir=$1 a=$2 output cage
+  for output in offstage bare-mcp bare-drive; do
+    [ -x "$dir/$output" ] || return 1
+    asset_ok "$dir/release.tsv" "$output-linux-$a" "$dir/$output" || return 1
+  done
+  cage=$(cage_asset "$dir/release.tsv" "$a") || return 1
+  if [ -n "$cage" ]; then
+    [ -f "$dir/cage.asset" ] && [ "$(<"$dir/cage.asset")" = "$cage" ] &&
+      [ -x "$dir/cage" ] && asset_ok "$dir/release.tsv" "$cage" "$dir/cage"
+  else
+    [ ! -e "$dir/cage.asset" ]
+  fi
+}
+
+# Install a verified payload beside the public symlink. Only a missing
+# manifest returns 3, so a bad manifest cannot fall back to a legacy install.
+install_payload() (
+  local tag=$1 a=$2 base=$3
+  local scratch status manifest release_dir stage previous bare bare_base asset output url digest cage
+  scratch=$(mktemp -d) || die "cannot create a download directory"
+  stage=
+  trap 'if [ -n "$stage" ] && [ "$(readlink "$release_dir/current" 2>/dev/null)" != "${stage##*/}" ]; then rm -rf -- "$stage"; fi; rm -rf -- "$scratch"' EXIT
+  manifest=$scratch/release.tsv
+  if ! status=$(curl -sSL -o "$manifest" -w '%{http_code}' "$base/release.tsv"); then
+    case "$base" in file://*) [ -e "${base#file://}/release.tsv" ] || return 3 ;; esac
+    die "could not fetch the release manifest for $tag"
+  fi
+  [ "$status" != 404 ] || return 3
+  case "$status:$base" in 200:* | 000:file://*) ;; *) die "release manifest for $tag returned HTTP $status" ;; esac
+
+  # The tag and format are single-valued. Reject duplicate asset rows.
+  awk -F '\t' -v tag="$tag" '
+    $1 == "format" { formats++; if (NF != 2 || $2 != "1") bad = 1 }
+    $1 == "offstage" { tags++; if (NF != 2 || $2 != tag) bad = 1 }
+    $1 == "commit" { commits++; if (NF != 2 || length($2) != 40 || $2 !~ /^[0-9a-f]+$/) bad = 1 }
+    $1 == "bare" { versions++; if (NF != 2 || $2 !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) bad = 1 }
+    $1 == "asset" {
+      if (NF != 3 || length($3) != 64 || $3 !~ /^[0-9a-f]+$/ || seen[$2]++) bad = 1
+    }
+    END { if (bad || formats != 1 || tags != 1 || commits != 1 || versions != 1) exit 1 }
+  ' "$manifest" || die "invalid release manifest for $tag"
+  bare=$(awk -F '\t' '$1=="bare" { print $2 }' "$manifest")
+  bare_base=${OFFSTAGE_BARE_RELEASE_BASE:-"https://github.com/$BARE_REPO/releases/download/$bare"}
+
+  release_dir=$BIN_DIR/.offstage-releases
+  [ ! -L "$release_dir" ] || die "release store is a symlink: $release_dir"
+  mkdir -m 0700 -p "$release_dir" || die "cannot create release store"
+  exec 9>"$release_dir/install.lock" || die "cannot open the install lock"
+  flock -w 30 9 || die "another offstage installation is in progress"
+  [ ! -d "$BIN_DIR/offstage" ] || die "$BIN_DIR/offstage is a directory"
+  previous=$(readlink "$release_dir/current" 2>/dev/null || true)
+  if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ] &&
+    [ -f "$release_dir/current/release.tsv" ] &&
+    [[ $(<"$manifest") == $(<"$release_dir/current/release.tsv") ]] &&
+    payload_ok "$release_dir/current" "$a"; then
+    clear_hold "$release_dir"
+    say "offstage $tag and Bare $bare already installed"
     return
   fi
+  stage=$(mktemp -d "$release_dir/payload-$tag.XXXXXXXX") || die "cannot stage $tag"
+  say "verifying offstage $tag and Bare $bare for linux/$a"
+  for output in offstage bare-mcp bare-drive; do
+    asset=$output-linux-$a
+    case $output in offstage) url=$base ;; *) url=$bare_base ;; esac
+    digest=$(asset_digest "$manifest" "$asset")
+    [ -n "$digest" ] || die "no checksum for $asset in the release manifest"
+    curl -fsSL -o "$stage/$output" "$url/$asset" || die "could not fetch $asset"
+    asset_ok "$manifest" "$asset" "$stage/$output" || die "checksum mismatch for $asset"
+    chmod 0755 "$stage/$output" || die "could not stage $asset"
+  done
+  cage=$(cage_asset "$manifest" "$a")
+  if [ -n "$cage" ]; then
+    curl -fsSL -o "$stage/cage" "$base/$cage" || die "could not fetch $cage"
+    asset_ok "$manifest" "$cage" "$stage/cage" || die "checksum mismatch for $cage"
+    chmod 0755 "$stage/cage" || die "could not stage $cage"
+    printf '%s\n' "$cage" > "$stage/cage.asset"
+  fi
+  [ "$("$stage/offstage" version)" = "$tag" ] || die "offstage binary did not report $tag"
+  install -m 0600 "$manifest" "$stage/release.tsv" || die "could not save the release manifest"
+
+  # A single current link selects the full payload. Existing processes
+  # keep using their old directory and the binaries that were tested with it.
+  if [ -n "$previous" ] && payload_ok "$release_dir/current" "$a"; then
+    ln -s "$previous" "$stage/previous" || die "could not stage the previous link"
+    mv -Tf "$stage/previous" "$release_dir/previous" || die "could not retain the previous payload"
+  fi
+  ln -s "${stage##*/}" "$stage/current" || die "could not stage the current link"
+  ln -s '.offstage-releases/current/offstage' "$stage/entry" || die "could not stage the entry point"
+  mv -Tf "$stage/current" "$release_dir/current" || die "could not select the new payload"
+  if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ]; then
+    unlink "$stage/entry" || true
+  elif ! mv -Tf "$stage/entry" "$BIN_DIR/offstage"; then
+    if [ -n "$previous" ]; then
+      ln -s "$previous" "$stage/restore" && mv -Tf "$stage/restore" "$release_dir/current"
+    else
+      unlink "$release_dir/current"
+    fi
+    die "could not update $BIN_DIR/offstage"
+  fi
+  stage=
+  clear_hold "$release_dir"
+  say "installed $BIN_DIR/offstage ($tag, Bare $bare)"
+)
+
+install_binary() {
+  mkdir -p "$BIN_DIR"
+  local version=${OFFSTAGE_VERSION:-} a base status tmp
+  if [ "${OFFSTAGE_FROM_SOURCE:-0}" = 1 ]; then
+    build_from_source || die "build failed"
+    install_bare
+    return
+  fi
+  a=$(arch)
+  local channel=${CHANNEL:-$(installed_channel)}
+  if [ -z "$version" ]; then
+    if [ "$channel" = beta ]; then
+      version=$(latest_beta) || true
+      [ -n "$version" ] || die "could not resolve the beta release of $REPO"
+      [[ $version = *-* ]] || die "the beta channel returned a stable version"
+    else
+      version=$(latest_version) || true
+      [ -n "$version" ] || die "no stable release of $REPO; set OFFSTAGE_VERSION to install a beta"
+      [[ $version != *-* ]] || die "the stable channel returned a prerelease"
+    fi
+  fi
+  [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "invalid release version: $version"
+  case "$CHANNEL:$version" in
+    stable:*-*) die "$version is outside the selected channel" ;;
+    beta:*) [[ $version = *-* ]] || die "$version is outside the selected channel" ;;
+  esac
+  [ "${OFFSTAGE_NO_BARE:-0}" != 1 ] || die "Bare is required; OFFSTAGE_NO_BARE is no longer supported"
   VERSION=$version
-  if [ -x "$BIN_DIR/offstage" ] && [ "$("$BIN_DIR/offstage" version 2>/dev/null)" = "$version" ]; then
-    say "offstage $version already in $BIN_DIR"; return
+  base=${OFFSTAGE_RELEASE_BASE:-"https://github.com/$REPO/releases/download/$version"}
+  if install_payload "$version" "$a" "$base"; then
+    return
+  else
+    status=$?
   fi
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
-  local base=${OFFSTAGE_RELEASE_BASE:-"https://github.com/$REPO/releases/download/$version"}
-  say "downloading offstage $version for linux/$a"
-  if ! curl -fsSL -o "$tmp/offstage-linux-$a" "$base/offstage-linux-$a" || ! curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"; then
-    warn "download failed"; build_from_source || die "no release for $version and no go toolchain to build from source"; return
+  [[ $status = 3 && $version == *-* ]] || die "could not install $version; the current install was kept"
+
+  # Older prereleases predate the manifest. Keep their explicit install path.
+  if [ ! -x "$BIN_DIR/offstage" ] || [ "$("$BIN_DIR/offstage" version 2>/dev/null)" != "$version" ]; then
+    tmp=$(mktemp -d)
+    say "downloading legacy prerelease $version for linux/$a"
+    curl -fsSL -o "$tmp/offstage-linux-$a" "$base/offstage-linux-$a" &&
+      curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" ||
+      die "could not download legacy prerelease $version"
+    (cd "$tmp" && sha256sum -c --ignore-missing --quiet SHA256SUMS) ||
+      die "checksum mismatch for offstage-linux-$a: not installing"
+    install -m 0755 "$tmp/offstage-linux-$a" "$BIN_DIR/offstage"
+    rm -rf -- "$tmp"
   fi
-  (cd "$tmp" && sha256sum -c --ignore-missing --quiet SHA256SUMS) || die "checksum mismatch for offstage-linux-$a: not installing"
-  install -m 0755 "$tmp/offstage-linux-$a" "$BIN_DIR/offstage"
-  say "installed $BIN_DIR/offstage ($("$BIN_DIR/offstage" version))"
+  install_bare
 }
 
 # _install_bare TMPDIR: downloads, verifies and installs bare-mcp and bare-drive.
@@ -284,7 +486,13 @@ register_agents() {
   [ "$AGENTS" = none ] && { say "no agent registration asked (--agents none)"; return; }
   if wanted claude && have claude; then
     found=1
-    if claude mcp get offstage >/dev/null 2>&1; then say "claude: already registered"
+    # Claude resolves the plugin server in the current project and settings scopes.
+    if claude mcp get plugin:offstage:offstage >/dev/null 2>&1; then
+      say "claude: using the Offstage plugin"
+      if claude mcp get offstage >/dev/null 2>&1; then
+        warn "claude: a separate offstage MCP entry also exists; inspect it with claude mcp get offstage"
+      fi
+    elif claude mcp get offstage >/dev/null 2>&1; then say "claude: already registered"
     elif claude mcp add --scope user offstage -- "$bin" mcp >/dev/null 2>&1; then say "claude: MCP server registered"
     else warn "claude: run  claude mcp add --scope user offstage -- $bin mcp"; fi
   elif wanted claude && [ -d "$HOME/.claude" ]; then found=1; say "Claude Code (no claude CLI in PATH): run  claude mcp add --scope user offstage -- $bin mcp"
@@ -366,16 +574,35 @@ install_notifyd() {
     && say "offstage-notifyd.service enabled" || warn "could not enable offstage-notifyd.service; run  systemctl --user enable --now offstage-notifyd.service"
 }
 
+# Rollback updates the same link that selects a payload at install time.
+rollback() (
+  local release_dir=$BIN_DIR/.offstage-releases previous a pointer
+  [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ] ||
+    die "no managed Offstage installation"
+  [ ! -L "$release_dir" ] || die "release store is a symlink: $release_dir"
+  exec 9>"$release_dir/install.lock" && flock -w 30 9 || die "another offstage installation is in progress"
+  previous=$(readlink "$release_dir/previous") || die "no previous Linux payload"
+  [[ $previous =~ ^payload-v[0-9A-Za-z.-]+$ ]] || die "invalid previous payload"
+  a=$(arch)
+  payload_ok "$release_dir/$previous" "$a" || die "previous payload is incomplete or corrupt"
+  pointer=$(mktemp -d "$release_dir/.rollback.XXXXXXXX") || die "could not stage rollback"
+  trap 'if [ -L "$pointer/current" ]; then unlink "$pointer/current"; fi; rmdir "$pointer"' EXIT
+  ln -s "$previous" "$pointer/current" || die "could not stage rollback"
+  : > "$release_dir/hold" || die "could not leave updates on hold"
+  mv -Tf "$pointer/current" "$release_dir/current" || die "could not select the previous payload"
+  say "rolled back to $("$BIN_DIR/offstage" version); restart your agent to use it"
+)
+
 # --- uninstall ---------------------------------------------------------------------
 
 uninstall() {
-  say "removing offstage from the agents, the binary and offstage's state (the packages stay)"
-  unregister_agents
-  # Only when this installer put bare there: a bare of the user's own stays.
-  if [ -e "$BARE_MARK_DIR/bare-installed" ]; then
-    unregister_agents bare
-    rm -f "$BIN_DIR/bare-mcp" "$BIN_DIR/bare-drive"
+  local release_dir=$BIN_DIR/.offstage-releases payload
+  if [ -d "$release_dir" ]; then
+    [ ! -L "$release_dir" ] || die "release store is a symlink: $release_dir"
+    exec 9>"$release_dir/install.lock" && flock -w 30 9 || die "another offstage installation is in progress"
   fi
+  say "removing offstage and its agent registrations"
+  unregister_agents
   systemctl --user disable --now offstage-notifyd.service >/dev/null 2>&1 || true
   rm -f "$UNIT_DIR/offstage-notifyd.service"
   if [ -x "$BIN_DIR/offstage" ]; then
@@ -383,7 +610,17 @@ uninstall() {
     "$BIN_DIR/offstage" gc --all >/dev/null 2>&1 || true
   fi
   rm -f "$BIN_DIR/offstage"
-  rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/offstage" "${XDG_CONFIG_HOME:-$HOME/.config}/offstage"
+  if [ -d "$release_dir" ]; then
+    rm -f "$release_dir/current" "$release_dir/previous" "$release_dir/hold"
+    for payload in "$release_dir"/payload-v*; do
+      if [ -d "$payload" ] && [ ! -L "$payload" ]; then rm -rf -- "$payload"; fi
+    done
+  fi
+  if [ "$PURGE" = 1 ]; then
+    rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/offstage" "${XDG_CONFIG_HOME:-$HOME/.config}/offstage" "${XDG_DATA_HOME:-$HOME/.local/share}/offstage"
+  else
+    say "saved state and settings stay; add --purge to remove them"
+  fi
   say "done. cage, ffmpeg, wl-clipboard, tesseract, its English data and at-spi2-core stay installed; remove them with your package manager"
 }
 
@@ -395,23 +632,34 @@ while [ $# -gt 0 ]; do
     --binary-only) mode=binary ;;
     --bare-only) mode=bare ;;
     --uninstall) mode=uninstall ;;
+    --purge) PURGE=1 ;;
+    --rollback) mode=rollback ;;
+    --channel) shift; CHANNEL=${1:-}; case "$CHANNEL" in stable|beta) ;; *) die "--channel needs stable or beta" ;; esac ;;
     --agents) shift; AGENTS=${1:-}; [ -n "$AGENTS" ] || die "--agents needs a list" ;;
     --agents=*) AGENTS=${1#--agents=} ;;
-    *) die "usage: install.sh [--agents LIST] [--binary-only | --bare-only | --uninstall]" ;;
+    *) die "usage: install.sh [--agents LIST] [--channel stable|beta] [--binary-only | --bare-only | --rollback | --uninstall [--purge]]" ;;
   esac
   shift
 done
+[ "$PURGE" = 0 ] || [ "$mode" = uninstall ] || die "--purge requires --uninstall"
 case $mode in
-  binary) install_binary; install_bare; write_config ;;
-  bare) install_bare ;;
+  rollback) rollback ;;
+  binary) install_binary; write_config ;;
+  bare)
+    if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ]; then
+      OFFSTAGE_VERSION=$("$BIN_DIR/offstage" version)
+      install_binary
+    else
+      install_bare
+    fi
+    ;;
   uninstall) uninstall ;;
   install)
     [ "$(uname -s)" = Linux ] || die "offstage runs on Linux with Hyprland"
     have Hyprland || warn "Hyprland not found in PATH; offstage needs a running Hyprland to do anything"
     install_packages
-    drop_old_name
     install_binary
-    install_bare
+    drop_old_name
     write_config
     check_path
     register_agents
