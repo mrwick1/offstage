@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the release assets of a tag on this machine and publish them with gh. There is no GitHub Actions.
 #
-#   tools/release-local.sh v0.11.0            # build and publish
+#   tools/release-local.sh --candidate v0.11.0  # publish a prerelease for acceptance
 #   tools/release-local.sh --dry-run v0.11.0  # build only, do not publish
 #
 # HEAD must be the tag's commit and the tree must be clean. Assets go to dist/: offstage-linux-amd64,
@@ -11,16 +11,23 @@
 set -euo pipefail
 
 dry=false
+candidate=false
 tag=
 while (($#)); do
     case $1 in
         --dry-run) dry=true ;;
-        -*) echo 'Usage: tools/release-local.sh [--dry-run] TAG' >&2; exit 2 ;;
+        --candidate) candidate=true ;;
+        -*) echo 'Usage: tools/release-local.sh [--dry-run | --candidate] TAG' >&2; exit 2 ;;
         *) [[ -z $tag ]] || { echo 'release-local: one tag only' >&2; exit 2; }; tag=$1 ;;
     esac
     shift
 done
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "release-local: bad or missing tag '$tag'" >&2; exit 2; }
+
+if [[ $tag != *-* ]] && ! $dry && ! $candidate; then
+    echo 'release-local: publish a stable tag with --candidate, then promote the tested assets' >&2
+    exit 2
+fi
 
 cd "$(git rev-parse --show-toplevel)"
 [[ -z $(git status --porcelain) ]] || { echo 'release-local: the tree is not clean' >&2; exit 1; }
@@ -63,6 +70,6 @@ stage "publish $tag"
 GH_TOKEN=$(gh auth token --user mrwick1) || { echo 'release-local: no gh login for mrwick1' >&2; exit 1; }
 export GH_TOKEN
 flags=(--verify-tag --notes-file "$notes" --generate-notes)
-[[ $tag != *-* ]] || flags+=(--prerelease)
+if $candidate || [[ $tag == *-* ]]; then flags+=(--prerelease); fi
 gh release create "$tag" dist/* "${flags[@]}"
 stage "published $tag"

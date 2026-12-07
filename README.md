@@ -79,7 +79,10 @@ curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/main/install.sh | 
 |---|---|
 | `--agents claude,codex,gemini,cursor,windsurf,opencode` | register only these agents (default: every agent found) |
 | `--agents none` | register no agent |
-| `--uninstall` | remove the binary, the registrations, offstage's state and its configuration |
+| `--channel stable` or `--channel beta` | select a release channel; a managed install keeps its channel by default |
+| `--rollback` | switch to the previous verified Linux release and hold updates |
+| `--uninstall` | remove the installed binaries and agent registrations; keep saved state and settings |
+| `--uninstall --purge` | also delete Offstage configuration, state, and data |
 | `OFFSTAGE_VERSION=v0.1.0` | install that release instead of the latest |
 | `OFFSTAGE_FROM_SOURCE=1` | build with Go instead of downloading |
 

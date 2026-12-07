@@ -1,8 +1,15 @@
 # Self-update of the MCP server
 
-A Linux install with a release manifest keeps its Offstage and Bare
-executables together. Update it by running the installer. The older MCP
-updater does not replace individual files in a managed payload.
+A managed Linux release keeps its Offstage and Bare executables together.
+Rerun the installer to update the current channel. Choose `--channel stable`
+or `--channel beta` to switch channels. A beta plugin cannot replace a
+stable install. The older MCP updater does not replace managed files.
+
+Run the installer with `--rollback` to select the previous verified payload.
+Restart the agent client to use it. A rollback holds plugin updates until the
+next explicit install. If the prior payload is missing or fails verification,
+the current version stays selected. Uninstall preserves state and settings by
+default. Add `--purge` to remove them.
 
 `offstage mcp` updates itself while it runs. It needs no service and no timer outside the server.
 
