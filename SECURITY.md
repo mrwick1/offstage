@@ -35,19 +35,17 @@ container, and give it offstage inside.
 
 ## What the installer and the plugin do
 
-- `install.sh` and the plugin's launcher download the release binary over
-  HTTPS from this repository's GitHub releases and verify it against the
-  `SHA256SUMS` published with the same release. That protects against
-  corruption and against a tampered download, not against a compromised
-  GitHub account. Signed releases are planned.
+- The installers verify the asset digests in the release manifest before
+  replacing a managed payload. The manifest comes from this repository's
+  GitHub release and pins the Offstage and Bare versions. Trust the GitHub
+  repository and its maintainers when you install or update.
 - Root is used for one thing: the package install of cage, ffmpeg and
   wl-clipboard (`pacman -S` or `zypper install`), through `sudo`
   when a terminal is there or through `pkexec`, which opens your desktop's
   own authentication dialog. Nothing else runs as root, and `offstage setup`
   prints the exact command if you prefer to run it yourself.
-- `offstage` and everything it starts run as your user. The plugin adds a
-  SessionStart and a SessionEnd hook that only record the session and
-  schedule the cleanup of its screens.
+- Offstage and the apps it starts run as your user. The plugin hooks manage
+  session cleanup and check the installed release channel for updates.
 
 ## The audit log
 
@@ -59,5 +57,9 @@ arguments, URL queries or printable keys. It records the `ack` reason that
 the caller gives for a guarded action. Do not put a secret in an `ack`.
 
 ## Reporting
+
+Automatic diagnostics are off by default. A manual report is saved as a
+local preview and requires approval before sending. Logs and images each
+have a separate setting. Review attachments before sharing them.
 
 Open a private security advisory on GitHub or write to the maintainer.
