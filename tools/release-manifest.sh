@@ -15,6 +15,13 @@ bare=$(<"$root/BARE_VERSION")
 
 offstage_assets=('offstage-linux-amd64' 'offstage-linux-arm64'
   'offstage-windows-amd64.exe' 'offstage-apps-windows-amd64.exe')
+apt_assets=(cage-ubuntu-26.04-amd64 cage-debian-13-amd64 cage-sources.tar.gz)
+for asset in "${apt_assets[@]}"; do
+  if [[ -e $dist/$asset ]]; then
+    offstage_assets+=("${apt_assets[@]}")
+    break
+  fi
+done
 bare_assets=('bare-mcp-linux-amd64' 'bare-drive-linux-amd64'
   'bare-mcp-linux-arm64' 'bare-drive-linux-arm64'
   'bare-mcp-windows-amd64.exe' 'bare-drive-windows-amd64.exe')

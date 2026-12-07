@@ -63,7 +63,7 @@ func TestRemoveProfilesKeepsNamedProfile(t *testing.T) {
 func TestStartCageNeedsRuntimeDir(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	os.Unsetenv("XDG_RUNTIME_DIR")
-	_, err := startCage(nil, &registry.Screen{Name: "hc-x"}, "offstage", "pixman", false)
+	_, err := startCage(nil, &registry.Screen{Name: "hc-x"}, "cage", "offstage", "pixman", false)
 	var e *Error
 	if !errors.As(err, &e) || e.Code != CodeCageFailed {
 		t.Fatalf("got %v, want code %s", err, CodeCageFailed)

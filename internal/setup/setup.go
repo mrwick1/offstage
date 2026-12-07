@@ -30,6 +30,23 @@ func HasEnglishOCR() bool {
 	return false
 }
 
+// CageExecutable returns the compositor pinned beside the running Offstage binary.
+// Unmanaged installations use the distro or user binary on PATH.
+func CageExecutable() (string, error) {
+	exe, err := os.Executable()
+	if err == nil {
+		dir := filepath.Dir(exe)
+		if _, err := os.Stat(filepath.Join(dir, "cage.asset")); !os.IsNotExist(err) {
+			cage, err := exec.LookPath(filepath.Join(dir, "cage"))
+			if err != nil {
+				return "", fmt.Errorf("managed Cage is missing or unusable: %w", err)
+			}
+			return cage, nil
+		}
+	}
+	return exec.LookPath("cage")
+}
+
 // Package is one package offstage needs. Binary in PATH, or File on disk
 // when File is set, proves that the package is present.
 type Package struct{ Package, Binary, File string }

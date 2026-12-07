@@ -8,6 +8,8 @@
 # offstage-linux-arm64, offstage-windows-amd64.exe, offstage-apps-windows-amd64.exe, SHA256SUMS and release.tsv.
 # The release text is the body of the annotated tag, followed by the generated notes. A tag with `-` is a prerelease.
 # offstage-apps.exe needs .NET 9. It builds in a Docker container.
+# Point OFFSTAGE_APT_CAGE_DIST at the verified Cage builds from each APT guest
+# and the source archive from the Debian build.
 set -euo pipefail
 
 dry=false
@@ -46,6 +48,15 @@ docker run --rm -v "$PWD":/src -w /src -e HOME=/tmp -e DOTNET_CLI_TELEMETRY_OPTO
     chown -R '"$(id -u):$(id -g)"' build cmd/offstage-apps/bin cmd/offstage-apps/obj'
 cp build/apps/offstage-apps.exe dist/offstage-apps-windows-amd64.exe
 (cd dist && sha256sum offstage-apps-windows-amd64.exe >> SHA256SUMS)
+
+if [[ -n ${OFFSTAGE_APT_CAGE_DIST:-} ]]; then
+    stage 'include Cage builds for Ubuntu and Debian'
+    apt_assets=(cage-ubuntu-26.04-amd64 cage-debian-13-amd64 cage-sources.tar.gz)
+    for asset in "${apt_assets[@]}"; do
+        cp "$OFFSTAGE_APT_CAGE_DIST/$asset" "dist/$asset"
+    done
+    (cd dist && sha256sum "${apt_assets[@]}" >> SHA256SUMS)
+fi
 
 stage 'verify release payload and pin Bare'
 inputs=$(mktemp -d)

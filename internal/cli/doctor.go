@@ -139,7 +139,13 @@ func runDoctor(e *Env) int {
 			add(bin, "ok", p)
 		}
 	}
-	tool("cage", "fail", "the agent's compositor; `offstage setup` installs it")
+	if cage, err := setup.CageExecutable(); err != nil {
+		add("cage", "fail", err.Error())
+	} else if out, err := exec.Command(cage, "-v").CombinedOutput(); err != nil {
+		add("cage", "fail", cage+" could not start: "+strings.TrimSpace(string(out)))
+	} else {
+		add("cage", "ok", cage)
+	}
 	tool("ffmpeg", "warn", "recording needs it; `offstage setup` installs it")
 	tool("wl-copy", "warn", "the screen clipboard needs wl-clipboard; `offstage setup` installs it")
 	if cfg.AudioEnabled {
