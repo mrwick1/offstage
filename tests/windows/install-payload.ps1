@@ -69,6 +69,10 @@ function Stop-Mcp($proc) {
 try {
   Install-Fixture release $oldTag
   $initial = (Hashes $bin) -join ','
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Installer -Channel stable -BinaryOnly
+  if ($LASTEXITCODE -ne 1 -or ((Hashes $bin) -join ',') -ne $initial) {
+    throw 'stable channel accepted a beta pin or changed the installed payload'
+  }
   $config = Join-Path $env:APPDATA 'offstage\config.toml'
   Add-Content -LiteralPath $config '# existing configuration'
   $profile = New-Item -ItemType Directory (Join-Path $env:APPDATA 'bare\profiles\saved')

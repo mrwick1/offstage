@@ -14,12 +14,14 @@
 #   -BinaryOnly              verify or install without registering agents
 #   -BareOnly                repair the full payload without config or registration
 #   -Uninstall               remove installed executables and MCP registrations; keep saved state
-#   OFFSTAGE_VERSION=vX.Y.Z  pin a release (default: the Windows beta)
+#   -Channel stable|beta     select a channel (default for a new install: beta)
+#   OFFSTAGE_VERSION=vX.Y.Z  pin a release
 #   OFFSTAGE_BIN_DIR=DIR     where offstage.exe goes (default %LOCALAPPDATA%\offstage\bin)
 #   OFFSTAGE_RELEASE_BASE=URL  where the assets are fetched from (tests)
 #   OFFSTAGE_BARE_VERSION=vX.Y.Z  pin Bare for a legacy prerelease
 #   OFFSTAGE_BARE_RELEASE_BASE=URL  where the bare assets are fetched from (tests)
-param([string]$Agents = 'all', [switch]$BinaryOnly, [switch]$Uninstall, [switch]$NoBare, [switch]$BareOnly)
+param([string]$Agents = 'all', [switch]$BinaryOnly, [switch]$Uninstall, [switch]$NoBare, [switch]$BareOnly,
+      [ValidateSet('stable', 'beta')][string]$Channel)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Repo = if ($env:OFFSTAGE_REPO) { $env:OFFSTAGE_REPO } else { 'mrwick1/offstage' }
@@ -160,32 +162,46 @@ function Install-Payload {
     throw 'Bare is required; -NoBare and OFFSTAGE_NO_BARE are no longer supported'
   }
   $pin = $env:OFFSTAGE_VERSION
+  $installed = $null
+  if ([IO.File]::Exists($InstalledManifest)) {
+    try { $installed = Get-ReleaseManifest $InstalledManifest } catch { Warn $_.Exception.Message }
+  }
+  $selectedChannel = if ($Channel) { $Channel } elseif ($installed -and -not $installed.Tag.Contains('-')) {
+    'stable'
+  } else { 'beta' }
   $plugin = $null
-  if (-not $pin -and $PSScriptRoot) {
+  if (-not $pin -and $selectedChannel -eq 'beta' -and $PSScriptRoot) {
     $path = Join-Path $PSScriptRoot '.claude-plugin\plugin.json'
     if (Test-Path -LiteralPath $path -PathType Leaf) {
       $tag = 'v' + (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).version
       if ($tag -cmatch $TagPattern -and $tag.Contains('-')) { $plugin = $tag }
     }
   }
-  $want = if ($pin) { $pin } elseif ($plugin) { $plugin } else {
+  $want = if ($pin) {
+    $pin
+  } elseif ($installed -and -not $Channel -and ($BareOnly -or ($BinaryOnly -and $selectedChannel -eq 'stable'))) {
+    $installed.Tag
+  } elseif ($selectedChannel -eq 'stable') {
+    (Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 "https://api.github.com/repos/$Repo/releases/latest").tag_name
+  } elseif ($plugin) {
+    $plugin
+  } else {
     'v' + (Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 "https://raw.githubusercontent.com/$Repo/beta/.claude-plugin/plugin.json").version
   }
-  if ($want -cnotmatch $TagPattern -or (-not $pin -and -not $want.Contains('-'))) {
-    throw "invalid Windows release tag: $want"
+  if ($want -cnotmatch $TagPattern) { throw "invalid Windows release tag: $want" }
+  if (($Channel -or -not $pin) -and (($selectedChannel -eq 'beta') -ne $want.Contains('-'))) {
+    throw "$want is outside the selected channel"
   }
 
-  $installed = $null
-  if ([IO.File]::Exists($InstalledManifest)) {
-    try { $installed = Get-ReleaseManifest $InstalledManifest } catch { Warn $_.Exception.Message }
-  }
   # Preserve newer releases and source builds on implicit launcher updates.
   if ($BinaryOnly -and -not $pin) {
-    if ($installed -and (Test-Older $want $installed.Tag)) {
-      $want = $installed.Tag
-    } elseif (-not [IO.File]::Exists($InstalledManifest) -and [IO.File]::Exists($Exe)) {
-      $have = try { & $Exe version | Select-Object -First 1 } catch {}
-      if ($have -and ($have -cnotmatch $TagPattern -or (Test-Older $want $have))) { return }
+    if (-not $Channel) {
+      if ($installed -and (Test-Older $want $installed.Tag)) {
+        $want = $installed.Tag
+      } elseif (-not [IO.File]::Exists($InstalledManifest) -and [IO.File]::Exists($Exe)) {
+        $have = try { & $Exe version | Select-Object -First 1 } catch {}
+        if ($have -and ($have -cnotmatch $TagPattern -or (Test-Older $want $have))) { return }
+      }
     }
     if (-not $env:OFFSTAGE_RELEASE_BASE -and $installed -and $installed.Tag -ceq $want) {
       $healthy = $true
