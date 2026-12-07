@@ -141,16 +141,19 @@ The agent calls `report_issue` when offstage itself fails:
 The agent does not report bugs in the app under test, wrong arguments, or an
 action that the guard blocked on purpose. It files one report per problem.
 
-The installer and each Claude Code session start add a short reporting rule to
-`~/.claude/CLAUDE.md` and to `~/.codex/AGENTS.md`, when those directories
-exist. The rule tells the agent to file at once and to continue its task. It
-sits between `<!-- offstage:beta-reporting` markers. offstage never changes
-text outside the markers. A symlinked file is never edited: `offstage doctor`
-warns, and `offstage agent-rule print` shows the block to add by hand.
-`offstage agent-rule remove` takes the block out, and the uninstaller does too.
+A manual `report_issue` call saves a local preview. The agent shows you the
+preview and file list. After you agree, the agent queues that saved bundle
+with `preview_id` and `confirmed: true` in the same MCP session. After a
+restart, use the CLI to review and send a saved preview.
 
-After a crash, the next tool result tells the agent that crash files wait. The
-agent then files a report with the crash files.
+With `report.diagnostics = true` and `report.agent_rule = true`, offstage
+can add a reporting rule to `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`.
+offstage keeps the rule between `<!-- offstage:beta-reporting` markers and
+skips symlinked files. Use `offstage agent-rule print` to see the rule or
+`offstage agent-rule remove` to remove it.
+
+After a crash, the next tool result tells the agent that crash files wait.
+A crash preview includes the files when `report.logs = true`.
 
 You can also file a report yourself:
 
@@ -159,8 +162,9 @@ offstage report --title "Screenshot is black" --expected "the page shows" --actu
 ```
 
 `--area` is one of `crash`, `isolation-leak`, `install`, `desktop` or `bare` (a problem with the bare browser server,
-`bare-mcp`). Only
-`--title` is required.
+`bare-mcp`). Only `--title` is required. The command saves a preview.
+Use `offstage report list` to find its ID, `offstage report inspect ID` to
+review it, and `offstage report send ID --yes` to send that copy.
 
 Reports go to a relay at `https://beta.mrwick.dev`. The relay files them in a
 private tracker. You get no tracker account. Each report gets an ID such as
@@ -168,18 +172,21 @@ private tracker. You get no tracker account. Each report gets an ID such as
 
 ## What a report holds and what is removed
 
-A report is a zip bundle. It holds:
+A report is a zip bundle. It can hold:
 
 - `trace.jsonl`: the tool calls on the screen, in order. The calls carry
   arguments, results and error codes.
 - `env.txt`: the offstage version, OS, agent client name, Bare browser binary
   and your `config.toml`.
 - `session-trace.jsonl`: the tool calls of the whole agent session, up to 500.
-- `blocks.jsonl`: the failed tool calls of the session, up to 200.
-- `logs/`: the last 200 lines of up to 6 logs of the screen.
-- `snapshot.txt` and `screenshot.png`: the element tree and a screenshot of the
-  agent screen. Never of your own desktop.
-- `crashes/`: crash files, only for a crash report.
+- With `report.logs = true`, `blocks.jsonl` contains up to 200 failed tool
+  calls from the session and their error text.
+- With `report.logs = true`, `logs/` and `log.txt` contain native logs
+  and app output. Bare diagnostics, network and console logs, and the Bare
+  journal also require this setting.
+- With `report.images = true`, MCP reports can include an element tree and
+  a screenshot of the agent screen.
+- With `report.logs = true`, a crash report can include `crashes/`.
 
 Before the bundle leaves your machine, offstage removes:
 
@@ -206,17 +213,21 @@ with the defaults, run `offstage config`.
 ```
 [report]
 url = "https://beta.mrwick.dev"
+diagnostics = false
 confirm = false
-screenshots = true
+images = false
+logs = false
 agent_rule = true
 ```
 
 | Key | Default | Effect |
 |---|---|---|
 | `url` | `https://beta.mrwick.dev` | The relay. Do not change it. |
-| `confirm` | `false` | `true`: the agent shows you the report and sends it only after you agree. |
-| `screenshots` | `true` | `false`: reports carry no screenshot and no element tree. |
-| `agent_rule` | `true` | `false`: the next session start removes the reporting rule from the instruction files. |
+| `diagnostics` | `false` | Enables automatic reports, the agent rule, and the daily beta ping. |
+| `confirm` | `false` | Turn on to disable automatic reports while diagnostics are enabled. Manual reports always require approval. |
+| `images` | `false` | Includes screenshots and snapshots in MCP reports. |
+| `logs` | `false` | Includes native logs, app output, Bare diagnostics and journals, and crash files. |
+| `agent_rule` | `true` | Keeps the reporting rule when diagnostics are enabled. |
 
 Build a report and see it without sending it:
 
@@ -225,9 +236,10 @@ offstage report --title "test" --dry-run
 ```
 
 The command prints the report text and the file list. It also prints the folder
-of the bundle. A dry run is never sent.
+of the bundle. Only an explicit send can send a CLI preview.
 
-Send the reports that waited (no key, or the relay was down):
+Retry previously approved reports. Legacy reports stay on disk until you
+explicitly send or discard them:
 
 ```
 offstage report flush
@@ -241,13 +253,11 @@ offstage report status OFS-12
 
 ## Turning reports off
 
-Two settings reduce what a report carries:
+Set `diagnostics = false` and restart the MCP server to stop new automatic
+reports. Previously approved reports can still retry. Use `images = false`
+and `logs = false` to limit what new bundles include.
 
-- `screenshots = false` removes the screenshot and the element tree.
-- `confirm = true` makes the agent show each report to you first.
-
-Without a beta key, nothing is sent. Reports only queue in
-`%LOCALAPPDATA%\offstage\reports`.
+Without a beta key, approved reports wait in the local queue.
 
 To stop sending reports completely, delete the key:
 

@@ -17,6 +17,10 @@ func runAgentRule(e *Env) int {
 	f := agentrule.Install
 	switch fs.Arg(0) {
 	case "", "install":
+		if !config.Fallback().Report.RuleOn() {
+			f = agentrule.Remove // the rule needs report.diagnostics = true
+			fmt.Fprintln(e.Stdout, "report.diagnostics is off, so the beta reporting rule is not installed; set report.diagnostics = true in the offstage config to opt in")
+		}
 	case "remove":
 		f = agentrule.Remove
 	case "print":
@@ -45,11 +49,12 @@ func runAgentRule(e *Env) int {
 	return code
 }
 
-// syncAgentRule applies report.agent_rule at session start. It prints
-// nothing: a SessionStart hook's output goes into the agent's context.
+// syncAgentRule applies report.diagnostics and report.agent_rule at session
+// start. It prints nothing: a SessionStart hook's output goes into the
+// agent's context.
 func syncAgentRule() {
 	f := agentrule.Install
-	if !config.Fallback().Report.AgentRule {
+	if !config.Fallback().Report.RuleOn() {
 		f = agentrule.Remove
 	}
 	for _, p := range agentrule.Paths() {

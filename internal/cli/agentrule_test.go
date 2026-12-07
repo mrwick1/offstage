@@ -30,6 +30,21 @@ func TestSessionStartKeepsTheAgentRule(t *testing.T) {
 		}
 		return out.String()
 	}
+	cfgDir := filepath.Join(root, "config", "offstage")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// An old config (agent_rule on, no diagnostics) does not install the rule.
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("[report]\nagent_rule = true\nscreenshots = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	if ok, _ := agentrule.Present(md); ok {
+		t.Fatal("rule added without report.diagnostics")
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("[report]\ndiagnostics = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if out := start(); out != "" {
 		t.Errorf("the hook printed %q; its output goes into the agent's context", out)
 	}
@@ -40,7 +55,7 @@ func TestSessionStartKeepsTheAgentRule(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfg, []byte("[report]\nagent_rule = false\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfg, []byte("[report]\ndiagnostics = true\nagent_rule = false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	start()

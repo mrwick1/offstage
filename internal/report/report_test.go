@@ -88,7 +88,7 @@ func TestBuildRedactsUserHostAndKeepsSteps(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "state", "offstage", "log", "hc-a-app-1-1.log"), []byte(logLine), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b, err := Build(Request{Title: "click on " + host, Expected: "a click", Actual: "capture_failed", Screen: "hc-a",
+	b, err := Build(Request{Title: "click on " + host, Expected: "a click", Actual: "capture_failed", Screen: "hc-a", Logs: true,
 		Extra: map[string][]byte{"snapshot.txt": []byte("user " + u.Username), "screenshot.png": []byte("PNG " + u.Username)}})
 	if err != nil {
 		t.Fatal(err)
@@ -151,45 +151,106 @@ func TestLoginStoresKeyForTheUserOnly(t *testing.T) {
 	}
 }
 
-func TestDeliverQueuesWhenRelayIsDownThenFlushes(t *testing.T) {
+func TestFlushSendsConsentedBundlesAndLeavesLegacyOnes(t *testing.T) {
 	home(t)
-	t.Setenv("OFFSTAGE_BETA_KEY", "osk_abcdefghijklmnopqrstuvwxyz")
-	up := false
 	var got []string
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !up {
-			w.WriteHeader(502)
-			_, _ = io.WriteString(w, `{"error":"down"}`)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer osk_abcdefghijklmnopqrstuvwxyz" {
-			t.Errorf("auth %q", r.Header.Get("Authorization"))
-		}
 		_ = r.ParseMultipartForm(1 << 20)
 		got = append(got, r.FormValue("meta"))
 		w.WriteHeader(201)
 		_, _ = io.WriteString(w, `{"id":"OFS-7","duplicate":false}`)
 	}))
 	defer relay.Close()
-	b, err := Build(Request{Title: "first", Manual: true})
+	legacy := filepath.Join(QueueDir(), "20260101-000000.000000000")
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(legacy, "bundle.zip"), []byte("PK"), 0o600)
+	_ = os.WriteFile(filepath.Join(legacy, "meta.json"), []byte(`{"title":"legacy"}`), 0o600)
+	b, _ := Build(Request{Title: "consented", Manual: true})
+	if _, err := Save(b); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := Flush(relay.URL, "osk_abcdefghijklmnopqrstuvwxyz")
+	if err != nil || len(sent) != 1 || len(got) != 1 || !strings.Contains(got[0], `"title":"consented"`) {
+		t.Fatalf("sent %v got %v err %v", sent, got, err)
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Errorf("flush touched the legacy bundle: %v", err)
+	}
+	es := Entries(QueueDir(), false)
+	if len(es) != 1 || !es[0].Legacy {
+		t.Fatalf("entries %+v", es)
+	}
+	// The human inspects and sends it.
+	en, err := Lookup(es[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := Deliver(relay.URL, b)
-	if err != nil || !strings.Contains(msg, "waits in") {
-		t.Fatalf("down: %q %v", msg, err)
+	if msg, err := SendEntry(relay.URL, "osk_abcdefghijklmnopqrstuvwxyz", en); err != nil || msg != "filed OFS-7" {
+		t.Fatalf("send: %q %v", msg, err)
 	}
-	up = true
-	b2, _ := Build(Request{Title: "second", Manual: true})
-	msg, err = Deliver(relay.URL, b2)
-	if err != nil || msg != "filed OFS-7" {
-		t.Fatalf("up: %q %v", msg, err)
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Errorf("legacy bundle not removed: %v", err)
 	}
-	if len(got) != 2 || !strings.Contains(got[0], `"title":"first"`) || !strings.Contains(got[1], `"title":"second"`) {
-		t.Errorf("relay got %v", got)
+}
+
+func TestPreviewIsSentOnlyAfterAdopt(t *testing.T) {
+	home(t)
+	b, _ := Build(Request{Title: "preview", Manual: true})
+	p, err := SavePreview(b)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(QueueDir(), "*")); len(left) != 0 {
-		t.Errorf("queue not empty: %v", left)
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"id":"OFS-3"}`)
+	}))
+	defer relay.Close()
+	if sent, _ := Flush(relay.URL, "osk_abcdefghijklmnopqrstuvwxyz"); len(sent) != 0 {
+		t.Fatalf("flush sent a preview: %v", sent)
+	}
+	if _, err := Adopt(p); err != nil {
+		t.Fatal(err)
+	}
+	if sent, _ := Flush(relay.URL, "osk_abcdefghijklmnopqrstuvwxyz"); len(sent) != 1 {
+		t.Errorf("flush after adopt sent %v", sent)
+	}
+	for _, bad := range []string{"", "..", "../x", `a\b`} {
+		if _, err := Lookup(bad); err == nil {
+			t.Errorf("Lookup(%q) succeeded", bad)
+		}
+	}
+}
+
+func TestAdoptRejectsAChangedPreview(t *testing.T) {
+	home(t)
+	b, err := Build(Request{Title: "preview"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := SavePreview(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(p.Dir, "bundle.zip")
+	if err := os.WriteFile(zipPath, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Adopt(p); err == nil {
+		t.Fatal("adopt queued the replacement")
+	}
+	target := filepath.Join(t.TempDir(), "same-bundle.zip")
+	if err := os.WriteFile(target, b.Zip, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(zipPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, zipPath); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	if _, err := Adopt(p); err == nil {
+		t.Fatal("adopt queued a symlink")
 	}
 }
 
@@ -353,7 +414,22 @@ func TestBuildAddsLogAndTimelineRedacted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logDir, "restore.log"), []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(logDir, "hc-a-app-1.log"), []byte("app output"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	b, err := Build(Request{Title: "t", Screen: "hc-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range readZip(t, b.Zip) {
+		if name == "log.txt" || strings.HasPrefix(name, "logs/") {
+			t.Errorf("the default bundle carries %s", name)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = Build(Request{Title: "t", Screen: "hc-a", Logs: true})
 	if err != nil {
 		t.Fatal(err)
 	}

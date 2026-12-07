@@ -62,10 +62,10 @@ func runDoctor(e *Env) int {
 		switch ok, st := agentrule.Present(p); {
 		case ok:
 			add("agent rule", "ok", p)
-		case st == agentrule.Symlink && cfg.Report.AgentRule:
+		case st == agentrule.Symlink && cfg.Report.RuleOn():
 			add("agent rule", "warn", p+" is a symlink, so offstage does not edit it; add the block from `offstage agent-rule print` by hand")
-		case !cfg.Report.AgentRule:
-			add("agent rule", "ok", p+" (off by report.agent_rule)")
+		case !cfg.Report.RuleOn():
+			add("agent rule", "ok", p+" (off: needs report.diagnostics and report.agent_rule)")
 		default:
 			add("agent rule", "warn", p+" lacks the beta reporting rule; run `offstage agent-rule install`")
 		}

@@ -1,10 +1,7 @@
 // Package report builds a beta report bundle and sends it to the beta relay.
 //
-// A bundle holds the tool calls on the screen (from the action log), the
-// environment, the tail of the screen's logs and, from the MCP tool, the
-// screen's element tree and a screenshot. Every text file passes
-// internal/redact, and the user name and host name are replaced, before the
-// bundle leaves the machine. The relay redacts again.
+// A bundle holds the action trace and environment. The caller can include
+// logs and screen captures. Text is redacted before sending.
 package report
 
 import (
@@ -68,6 +65,7 @@ type Request struct {
 	Area     string // crash, isolation-leak, install, desktop, bare, or empty
 	Type     string // bug (or empty), doubt, suggestion or feedback
 	Manual   bool   // filed by a human, not by an agent
+	Logs     bool   // include logs, app output, the Bare journal and crash files
 	Extra    map[string][]byte
 }
 
@@ -116,17 +114,19 @@ func Build(r Request) (*Bundle, error) {
 	if st := sessionTrace(entries, id); len(st) > 0 {
 		files["session-trace.jsonl"] = joinLines(st)
 	}
-	if bl := sessionBlocks(BlocksPath(), id); len(bl) > 0 {
-		files["blocks.jsonl"] = bl
-	}
-	if j := sessionJournal(JournalPath(), id); len(j) > 0 {
-		files["bare/journal.jsonl"] = j
-	}
-	for name, data := range Logs(screen.LogDir(), r.Screen) {
-		files["logs/"+name] = data
-	}
-	if log := RecentLog(screen.LogDir(), r.Screen, time.Now()); log != "" {
-		files["log.txt"] = []byte(log)
+	if r.Logs {
+		if bl := sessionBlocks(BlocksPath(), id); len(bl) > 0 {
+			files["blocks.jsonl"] = bl
+		}
+		if j := sessionJournal(JournalPath(), id); len(j) > 0 {
+			files["bare/journal.jsonl"] = j
+		}
+		for name, data := range Logs(screen.LogDir(), r.Screen) {
+			files["logs/"+name] = data
+		}
+		if log := RecentLog(screen.LogDir(), r.Screen, time.Now()); log != "" {
+			files["log.txt"] = []byte(log)
+		}
 	}
 	if tl := Timeline(trace); tl != "" {
 		files["timeline.txt"] = []byte(tl)
@@ -136,7 +136,7 @@ func Build(r Request) (*Bundle, error) {
 	}
 	var crashes []string
 	fingerprint := Fingerprint(trace, r.Title)
-	if r.Area == "crash" {
+	if r.Logs && r.Area == "crash" {
 		for _, p := range Crashes() {
 			data, err := os.ReadFile(p)
 			if err != nil {
@@ -744,16 +744,27 @@ func QueueDir() string { return filepath.Join(filepath.Dir(audit.Path()), "repor
 // PreviewDir holds bundles built with --dry-run. Flush never reads it.
 func PreviewDir() string { return filepath.Join(filepath.Dir(audit.Path()), "report-previews") }
 
-// Save queues a bundle and returns its directory.
+// Save queues a bundle that the caller may send (diagnostics are on, or a
+// human confirmed it) and returns its directory.
 func Save(b *Bundle) (string, error) { return SaveTo(QueueDir(), b) }
 
 // SaveTo writes a bundle under root and returns its directory.
-func SaveTo(root string, b *Bundle) (string, error) {
-	dir := filepath.Join(root, time.Now().UTC().Format("20060102-150405.000000000"))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+func SaveTo(root string, b *Bundle) (string, error) { return saveBundle(root, b, true) }
+
+func saveBundle(root string, b *Bundle, consent bool) (string, error) {
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
 	}
-	// The zip goes first: a flush reads a bundle only after meta.json exists.
+	dir := filepath.Join(root, time.Now().UTC().Format("20060102-150405.000000000"))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", err
+	}
+	// A flush reads the bundle only after meta.json exists.
+	if consent {
+		if err := os.WriteFile(filepath.Join(dir, approvedFile), nil, 0o600); err != nil {
+			return "", err
+		}
+	}
 	if err := os.WriteFile(filepath.Join(dir, "bundle.zip"), b.Zip, 0o600); err != nil {
 		return "", err
 	}
@@ -783,14 +794,15 @@ func claim(d string) bool {
 	return f.Close() == nil
 }
 
-// Flush sends the queued bundles, oldest first. It stops at the first
-// bundle that fails for a reason a retry can fix.
+// Flush sends the queued bundles that carry the consent marker, oldest
+// first. It leaves legacy bundles alone. It stops at the first bundle that
+// fails for a reason a retry can fix.
 func Flush(url, key string) ([]Result, error) {
 	dirs, _ := filepath.Glob(filepath.Join(QueueDir(), "*"))
 	sort.Strings(dirs)
 	var sent []Result
 	for _, d := range dirs {
-		if strings.HasSuffix(d, ".rejected") || strings.HasSuffix(d, lockSuffix) || !claim(d) {
+		if strings.HasSuffix(d, ".rejected") || strings.HasSuffix(d, lockSuffix) || !approved(d) || !claim(d) {
 			continue
 		}
 		lock := d + lockSuffix
@@ -816,37 +828,4 @@ func Flush(url, key string) ([]Result, error) {
 		_ = os.Remove(lock)
 	}
 	return sent, nil
-}
-
-// Deliver sends the queued bundles, then this one, and queues it when the
-// relay cannot take it now. The text says what happened.
-func Deliver(url string, b *Bundle) (string, error) {
-	key := Key()
-	if key == "" {
-		dir, err := Save(b)
-		if err != nil {
-			return "", err
-		}
-		return "", fmt.Errorf("no beta key, so the report waits in %s; run offstage report login, then offstage report flush", dir)
-	}
-	_, _ = Flush(url, key)
-	res, err := Send(url, key, b)
-	if err != nil {
-		if !Retry(err) {
-			return "", err
-		}
-		dir, serr := Save(b)
-		if serr != nil {
-			return "", fmt.Errorf("%v; and queueing failed: %v", err, serr)
-		}
-		return fmt.Sprintf("the relay did not take the report (%v); it waits in %s and goes with the next report", err, dir), nil
-	}
-	msg := "filed " + res.ID
-	if res.Duplicate {
-		msg = "known problem " + res.ID + ": this report was added to it"
-	}
-	if res.Warning != "" {
-		msg += " (" + res.Warning + ")"
-	}
-	return msg, nil
 }

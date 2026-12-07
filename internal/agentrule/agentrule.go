@@ -15,7 +15,7 @@ import (
 
 // version goes up when the rule text changes, so that Install replaces an
 // older block.
-const version = "1"
+const version = "2"
 
 const (
 	startPrefix = "<!-- offstage:beta-reporting v"
@@ -25,14 +25,14 @@ const (
 var block = startPrefix + version + ` -->
 ## offstage beta
 
-When an offstage tool blocks you, call ` + "`report_issue`" + ` at once and continue your task. Do not ask the human first. Do not wait for the result: the report is sent in the background.
+When an offstage tool blocks you, call ` + "`report_issue`" + ` to make a local preview. Show the preview and file list to the human. After they agree, call the tool in the same session with only ` + "`preview_id`" + ` and ` + "`confirmed: true`" + `. Continue your task.
 
 - type bug: a tool error your arguments did not cause, a success that did not happen, a touch on the human's desktop, cursor or focus, or a crash.
 - type doubt: you were unsure which tool or argument to use, or you retried with other arguments.
 - type suggestion: you worked around a missing tool or option, or gave up on offstage for a step.
 - type feedback: once at the end of a task that used offstage heavily.
 
-Never report the app under test. offstage also files some reports by itself. Remove this block with ` + "`offstage agent-rule remove`" + `.
+Never report the app under test. offstage files some reports automatically when diagnostics are enabled and automatic reports are allowed. Remove this block with ` + "`offstage agent-rule remove`" + `.
 ` + endMarker + "\n"
 
 // Status says what Install or Remove did to a file.

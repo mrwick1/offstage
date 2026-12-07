@@ -263,3 +263,27 @@ func TestToolsProfile(t *testing.T) {
 		t.Errorf("bad env: err = %v", err)
 	}
 }
+
+func TestOldReportConfigDoesNotOptIn(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	old := "[report]\nurl = \"https://beta.mrwick.dev\"\nconfirm = false\nscreenshots = true\nagent_rule = true\n"
+	if err := os.WriteFile(p, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := cfg.Report; r.Diagnostics || r.Images || r.Logs || r.RuleOn() {
+		t.Errorf("an old config opted in: %+v", r)
+	}
+	if d := Default().Report; d.Diagnostics || d.Images || d.Logs || d.RuleOn() {
+		t.Errorf("defaults opt in: %+v", d)
+	}
+	if err := os.WriteFile(p, []byte("[report]\ndiagnostics = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ := LoadFile(p); !cfg.Report.RuleOn() || cfg.Report.Images {
+		t.Errorf("opt in: %+v", cfg.Report)
+	}
+}
