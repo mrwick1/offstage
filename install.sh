@@ -85,7 +85,10 @@ missing_packages() {
   local p c; for p in "${PACKAGES[@]}"; do
     c=${p#*:}  # the proof may hold colons: ldconfig:LIB
     case $c in
-      ldconfig:*) PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null | grep -q "${c#ldconfig:}" || echo "${p%%:*}" ;;
+      ldconfig:*)
+        # Read the whole cache so ldconfig can exit without SIGPIPE.
+        PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null |
+          awk -v lib="${c#ldconfig:}" '$1 == lib { found = 1 } END { exit !found }' || echo "${p%%:*}" ;;
       /*) [ -e "$c" ] || echo "${p%%:*}" ;;
       *) have "$c" || echo "${p%%:*}" ;;
     esac
@@ -109,8 +112,10 @@ pm_install() {
 }
 
 install_packages() {
-  local missing pm; mapfile -t missing < <(missing_packages)
-  if [ ${#missing[@]} -eq 0 ]; then say "packages already installed"; return; fi
+  local -a missing
+  local pm
+  mapfile -t missing < <(missing_packages)
+  if [ -z "${missing[0]:-}" ]; then say "packages already installed"; return; fi
   pm=$(pm_install) || die "no pacman or zypper: install ${missing[*]} with your package manager, then rerun"
   if [ "${pm%% *}" = zypper ]; then
     local i; for i in "${!missing[@]}"; do missing[i]=$(zypper_name "${missing[i]}"); done
@@ -427,7 +432,13 @@ register_agents() {
   [ "$AGENTS" = none ] && { say "no agent registration asked (--agents none)"; return; }
   if wanted claude && have claude; then
     found=1
-    if claude mcp get offstage >/dev/null 2>&1; then say "claude: already registered"
+    # Claude resolves the plugin server in the current project and settings scopes.
+    if claude mcp get plugin:offstage:offstage >/dev/null 2>&1; then
+      say "claude: using the Offstage plugin"
+      if claude mcp get offstage >/dev/null 2>&1; then
+        warn "claude: a separate offstage MCP entry also exists; inspect it with claude mcp get offstage"
+      fi
+    elif claude mcp get offstage >/dev/null 2>&1; then say "claude: already registered"
     elif claude mcp add --scope user offstage -- "$bin" mcp >/dev/null 2>&1; then say "claude: MCP server registered"
     else warn "claude: run  claude mcp add --scope user offstage -- $bin mcp"; fi
   elif wanted claude && [ -d "$HOME/.claude" ]; then found=1; say "Claude Code (no claude CLI in PATH): run  claude mcp add --scope user offstage -- $bin mcp"

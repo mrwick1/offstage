@@ -159,6 +159,13 @@ skips the step. Only the Claude Code plugin carries session hooks, which
 close an agent's screens the moment its session ends. Elsewhere, the safety
 timer closes them within 15 minutes.
 
+On Linux, the installer uses the Offstage plugin when Claude Code exposes its
+MCP server in the current project. Otherwise, it can add a user-scoped
+`offstage` entry. The installer keeps existing entries. If both entries
+appear in `claude mcp list`, inspect the direct entry with
+`claude mcp get offstage`. If it is an old user registration you want to
+retire, run `claude mcp remove --scope user offstage`.
+
 ## Usage
 
 The agent gets `screen_create`, `app_launch`, `screenshot`, `click`, `type`,
