@@ -48,6 +48,19 @@ install.sh            the installer; tools/release-local.sh builds releases
 tests/vm/             the VM test suite
 ```
 
+
+## Release payload
+
+`tools/release-local.sh --dry-run TAG` builds the tagged source and writes the
+assets to `dist/` without publishing. `release.tsv` records the format version,
+Offstage tag and commit, the exact Bare tag from `BARE_VERSION`, and one line
+per asset with its SHA-256 digest. Tabs separate fields. Asset names match the
+published filenames. The Offstage hashes are checked against the built files.
+Bare hashes come from the pinned Bare release's `SHA256SUMS`.
+
+Run `bash tests/release-manifest.sh` to check the manifest against local
+fixtures before building a release.
+
 ## Configuration modes
 
 Hyprland 0.56 ships two parsers. The driver is chosen at runtime
