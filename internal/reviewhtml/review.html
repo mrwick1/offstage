@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>{{.Title}} · Offstage review</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #fff;
+  --text: #202523;
+  --quiet: #515d57;
+  --rule: #cbd3ce;
+  --pass: #166343;
+  --fail: #9b3327;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #161819;
+    --text: #edf0ee;
+    --quiet: #aebbb4;
+    --rule: #47534c;
+    --pass: #91dfb6;
+    --fail: #ffad9f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 1rem/1.55 system-ui, sans-serif; overflow-wrap: anywhere; }
+main { max-width: 72rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+header { border-bottom: 2px solid var(--rule); padding-bottom: 1rem; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1.15; }
+h2 { margin-bottom: .75rem; font-size: 1.25rem; }
+header p { margin-top: .75rem; }
+section { margin-block: 1.75rem; }
+strong { font-weight: 650; }
+[data-status="Passed"] { color: var(--pass); }
+[data-status="Failed"] { color: var(--fail); }
+.detail { color: var(--quiet); }
+.results { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.results li { display: grid; grid-template-columns: minmax(0, 1fr) 6rem; gap: .25rem .75rem; padding: .625rem 0; border-bottom: 1px solid var(--rule); }
+.results .detail { grid-column: 1 / -1; }
+.frames { display: grid; gap: 1.5rem; }
+@media (min-width: 48rem) {
+  .frames { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  figure:only-child { grid-column: 1 / -1; }
+}
+figure { margin: 0; min-width: 0; }
+figcaption { margin-bottom: .5rem; }
+img { display: block; max-width: 100%; height: auto; border: 1px solid var(--rule); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>{{.Title}}</h1>
+    <p><strong data-status="{{.Status}}">{{.Status}}</strong>{{if .Reason}} <span class="detail">{{.Reason}}</span>{{end}}</p>
+  </header>
+  <section aria-labelledby="results-title">
+    <h2 id="results-title">{{.Item}}</h2>
+    {{if .Rows}}
+    <ul class="results" role="list">
+      {{range .Rows}}
+      <li>
+        <span>{{.Name}}{{if and .Line (not .Reason)}} <span class="detail">· Line {{.Line}}</span>{{end}}</span>
+        <strong data-status="{{.Status}}">{{.Status}}</strong>
+        {{if .Reason}}<span class="detail">{{if .Line}}Line {{.Line}} · {{end}}{{.Reason}}</span>{{end}}
+      </li>
+      {{end}}
+    </ul>
+    {{else}}<p class="detail">No results available.</p>{{end}}
+    {{if .Omitted}}<p class="detail">{{.Omitted}} results omitted.</p>{{end}}
+  </section>
+  {{if .Frames}}
+  <section aria-labelledby="frames-title">
+    <h2 id="frames-title">Checkpoints</h2>
+    <div class="frames">
+      {{range .Frames}}
+      <figure>
+        <figcaption><strong>{{.Side}}</strong>{{if .Caption}} <span class="detail">{{.Caption}}</span>{{end}}</figcaption>
+        {{if .PNG}}<img src="{{.PNG}}" alt="{{.Side}} checkpoint" width="{{.Width}}" height="{{.Height}}">
+        {{else}}<p class="detail">Checkpoint unavailable.</p>{{end}}
+      </figure>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+</main>
+</body>
+</html>

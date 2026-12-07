@@ -1,6 +1,7 @@
 package checkpoint
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"os"
@@ -69,5 +70,23 @@ func TestConcurrentCapturesKeepFirstOwner(t *testing.T) {
 		if passed != 1 {
 			t.Fatalf("%s: %d sessions saved to a run, want 1", run, passed)
 		}
+	}
+}
+
+func TestLoadLimited(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	id := session.Identity{SessionID: "owner"}
+	data, err := Encode(image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(Checkpoint{Run: "before", Name: "home", Source: SourceBare}, data, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadLimited("before", "home", id, int64(len(data)-1)); err == nil {
+		t.Fatal("oversized frame was accepted")
+	}
+	if _, got, err := LoadLimited("before", "home", id, int64(len(data))); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("frame at the limit: %v", err)
 	}
 }

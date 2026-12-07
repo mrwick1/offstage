@@ -58,6 +58,12 @@ per asset with its SHA-256 digest. Tabs separate fields. Asset names match the
 published filenames. The Offstage hashes are checked against the built files.
 Bare hashes come from the pinned Bare release's `SHA256SUMS`.
 
+Publish a stable-version tag with `tools/release-local.sh --candidate TAG`.
+That creates a GitHub prerelease with the final version embedded. Test those
+published assets and record their manifest and checksums before changing the
+release to stable. Promote the existing release without rebuilding or
+replacing its assets. The stable installer discovers it after promotion.
+
 Run `bash tests/release-manifest.sh` to check the manifest against local
 fixtures before building a release.
 
