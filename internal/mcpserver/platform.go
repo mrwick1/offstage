@@ -22,6 +22,7 @@ var windowsTools = map[string]bool{
 	"screenshot": true, "click": true, "double_click": true, "type": true, "key": true,
 	"scroll": true, "move": true, "drag": true, "snapshot": true, "act": true, "steps": true, "find": true, "read_page": true,
 	"app_launch": true, "app_close": true, "windows": true, "wait": true,
+	"checkpoint_capture": true, "checkpoint_compare": true,
 }
 
 const windowsInstructions = `
