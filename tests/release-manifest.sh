@@ -25,6 +25,15 @@ reject() {
   test ! -s failed
   test -s error
 }
+apt_assets=(cage-ubuntu-26.04-amd64 cage-debian-13-amd64 cage-sources.tar.gz)
+for asset in "${apt_assets[@]}"; do printf '%s\n' "$asset" > "$asset"; done
+reject bare.sums 'missing Cage checksums'
+sha256sum "${apt_assets[@]}" >> SHA256SUMS
+manifest bare.sums > apt.manifest
+for asset in "${apt_assets[@]}"; do
+  digest=$(sha256sum "$asset" | cut -d' ' -f 1)
+  grep -Fxq "$(printf 'asset\t%s\t%s' "$asset" "$digest")" apt.manifest
+done
 sed '/bare-drive-linux-amd64$/d' bare.sums > missing.sums
 reject missing.sums 'missing Bare driver'
 cp bare.sums bare.sums.duplicate

@@ -46,3 +46,4 @@ fi
 meson setup "$work/build" "$src" "${options[@]}"
 meson compile -C "$work/build" -j "${OFFSTAGE_CAGE_JOBS:-2}"
 install -Dm755 "$work/build/cage" "$output/cage"
+tar --exclude=.git -czf "$output/cage-sources.tar.gz" -C "$work" cage

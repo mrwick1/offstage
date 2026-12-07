@@ -14,6 +14,7 @@ import (
 	"github.com/hexadecimil/offstage/internal/proc"
 	"github.com/hexadecimil/offstage/internal/registry"
 	"github.com/hexadecimil/offstage/internal/session"
+	"github.com/hexadecimil/offstage/internal/setup"
 	"github.com/hexadecimil/offstage/internal/sysd"
 	"github.com/hexadecimil/offstage/internal/wl"
 )
@@ -52,8 +53,9 @@ func Create(c *Ctx, opts CreateOptions) (*registry.Screen, error) {
 	if err := normalize(c, &opts); err != nil {
 		return nil, err
 	}
-	if _, err := exec.LookPath("cage"); err != nil {
-		return nil, errf(CodeCage, "run `offstage setup` (or the setup tool): it installs cage after the human enters their password", "cage not found in PATH")
+	cage, err := setup.CageExecutable()
+	if err != nil {
+		return nil, errf(CodeCage, "repair Offstage or run `offstage setup` for a system Cage", "%v", err)
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -119,7 +121,7 @@ func Create(c *Ctx, opts CreateOptions) (*registry.Screen, error) {
 	candidates := rendererCandidates(cfg.Renderer)
 	for i, renderer := range candidates {
 		_ = os.Remove(registry.InnerPath(opts.Name))
-		exited, err := startCage(c, rec, exe, renderer, useSystemd)
+		exited, err := startCage(c, rec, cage, exe, renderer, useSystemd)
 		if err != nil {
 			return fail(err)
 		}
@@ -240,7 +242,7 @@ func checkFree(c *Ctx, opts CreateOptions) error {
 // with an environment built rather than inherited: what wlroots reads must
 // be exactly what offstage decided, and nothing must point cage at the
 // human's compositor.
-func startCage(c *Ctx, rec *registry.Screen, exe, renderer string, useSystemd bool) (<-chan struct{}, error) {
+func startCage(c *Ctx, rec *registry.Screen, cage, exe, renderer string, useSystemd bool) (<-chan struct{}, error) {
 	if os.Getenv("XDG_RUNTIME_DIR") == "" {
 		return nil, errf(CodeCageFailed, "run offstage from a session with XDG_RUNTIME_DIR set (the user's login session)", "XDG_RUNTIME_DIR is not set")
 	}
@@ -274,7 +276,7 @@ func startCage(c *Ctx, rec *registry.Screen, exe, renderer string, useSystemd bo
 	for k, v := range env {
 		full = append(full, k+"="+v)
 	}
-	argv := []string{"cage", "-d", "--", exe, "_holder", rec.Name}
+	argv := []string{cage, "-d", "--", exe, "_holder", rec.Name}
 	if useSystemd {
 		argv = sysd.ScopeArgs(rec.Name, "cage", argv)
 	}

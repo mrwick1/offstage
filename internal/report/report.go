@@ -35,6 +35,7 @@ import (
 	"github.com/hexadecimil/offstage/internal/redact"
 	"github.com/hexadecimil/offstage/internal/relay"
 	"github.com/hexadecimil/offstage/internal/screen"
+	"github.com/hexadecimil/offstage/internal/setup"
 	"github.com/hexadecimil/offstage/internal/version"
 )
 
@@ -552,8 +553,10 @@ func Env() string {
 		if out, err := exec.Command("Hyprland", "--version").Output(); err == nil {
 			fmt.Fprintf(&b, "hyprland: %s\n", firstLine(string(out)))
 		}
-		if out, err := exec.Command("cage", "-v").CombinedOutput(); err == nil {
-			fmt.Fprintf(&b, "cage: %s\n", firstLine(string(out)))
+		if cage, err := setup.CageExecutable(); err == nil {
+			if out, err := exec.Command(cage, "-v").CombinedOutput(); err == nil {
+				fmt.Fprintf(&b, "cage: %s\n", firstLine(string(out)))
+			}
 		}
 		gpus, _ := filepath.Glob("/sys/class/drm/card*/device/uevent")
 		for _, g := range gpus {

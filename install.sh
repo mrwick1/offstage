@@ -191,22 +191,52 @@ clear_hold() {
   if [ "$mode" != bare ] && [ -e "$1/hold" ]; then unlink "$1/hold" || true; fi
 }
 
+cage_asset() {
+  [ "$2" = amd64 ] && [ -r /etc/os-release ] || return 0
+  local id version asset
+  id=$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')
+  version=$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"')
+  case "$id:$version" in
+    ubuntu:26.04) asset=cage-ubuntu-26.04-amd64 ;;
+    debian:13) asset=cage-debian-13-amd64 ;;
+    *) return 0 ;;
+  esac
+  if awk -F '\t' -v name="$asset" '$1=="asset" && $2==name {found=1} END {exit !found}' "$1"; then
+    printf '%s\n' "$asset"
+  fi
+}
+
+asset_digest() {
+  awk -F '\t' -v asset="$2" '$1=="asset" && $2==asset {print $3}' "$1"
+}
+
+asset_ok() {
+  local digest actual
+  digest=$(asset_digest "$1" "$2") || return 1
+  actual=$(sha256sum < "$3") || return 1
+  [ "${actual%% *}" = "$digest" ]
+}
+
 payload_ok() {
-  local dir=$1 a=$2 output asset digest actual
+  local dir=$1 a=$2 output cage
   for output in offstage bare-mcp bare-drive; do
-    asset=$output-linux-$a
     [ -x "$dir/$output" ] || return 1
-    digest=$(awk -F '\t' -v asset="$asset" '$1=="asset" && $2==asset { print $3 }' "$dir/release.tsv") || return 1
-    actual=$(sha256sum < "$dir/$output") || return 1
-    [ "${actual%% *}" = "$digest" ] || return 1
+    asset_ok "$dir/release.tsv" "$output-linux-$a" "$dir/$output" || return 1
   done
+  cage=$(cage_asset "$dir/release.tsv" "$a") || return 1
+  if [ -n "$cage" ]; then
+    [ -f "$dir/cage.asset" ] && [ "$(<"$dir/cage.asset")" = "$cage" ] &&
+      [ -x "$dir/cage" ] && asset_ok "$dir/release.tsv" "$cage" "$dir/cage"
+  else
+    [ ! -e "$dir/cage.asset" ]
+  fi
 }
 
 # Install a verified payload beside the public symlink. Only a missing
 # manifest returns 3, so a bad manifest cannot fall back to a legacy install.
 install_payload() (
   local tag=$1 a=$2 base=$3
-  local scratch status manifest release_dir stage previous bare bare_base asset output url digest actual
+  local scratch status manifest release_dir stage previous bare bare_base asset output url digest cage
   scratch=$(mktemp -d) || die "cannot create a download directory"
   stage=
   trap 'if [ -n "$stage" ] && [ "$(readlink "$release_dir/current" 2>/dev/null)" != "${stage##*/}" ]; then rm -rf -- "$stage"; fi; rm -rf -- "$scratch"' EXIT
@@ -252,17 +282,23 @@ install_payload() (
   for output in offstage bare-mcp bare-drive; do
     asset=$output-linux-$a
     case $output in offstage) url=$base ;; *) url=$bare_base ;; esac
-    digest=$(awk -F '\t' -v asset="$asset" '$1=="asset" && $2==asset { print $3 }' "$manifest")
+    digest=$(asset_digest "$manifest" "$asset")
     [ -n "$digest" ] || die "no checksum for $asset in the release manifest"
     curl -fsSL -o "$stage/$output" "$url/$asset" || die "could not fetch $asset"
-    actual=$(sha256sum < "$stage/$output") || die "could not check $asset"
-    [ "${actual%% *}" = "$digest" ] || die "checksum mismatch for $asset"
+    asset_ok "$manifest" "$asset" "$stage/$output" || die "checksum mismatch for $asset"
     chmod 0755 "$stage/$output" || die "could not stage $asset"
   done
+  cage=$(cage_asset "$manifest" "$a")
+  if [ -n "$cage" ]; then
+    curl -fsSL -o "$stage/cage" "$base/$cage" || die "could not fetch $cage"
+    asset_ok "$manifest" "$cage" "$stage/cage" || die "checksum mismatch for $cage"
+    chmod 0755 "$stage/cage" || die "could not stage $cage"
+    printf '%s\n' "$cage" > "$stage/cage.asset"
+  fi
   [ "$("$stage/offstage" version)" = "$tag" ] || die "offstage binary did not report $tag"
   install -m 0600 "$manifest" "$stage/release.tsv" || die "could not save the release manifest"
 
-  # A single current link selects all three executables. Existing processes
+  # A single current link selects the full payload. Existing processes
   # keep using their old directory and the binaries that were tested with it.
   if [ -n "$previous" ] && payload_ok "$release_dir/current" "$a"; then
     ln -s "$previous" "$stage/previous" || die "could not stage the previous link"
