@@ -1,6 +1,15 @@
 # offstage
 
-A caged desktop for AI agents on Hyprland.
+A separate desktop for coding agents on Hyprland. The Linux release targets
+x86-64 Arch/Omarchy and openSUSE with Claude Code and Codex. Windows remains in beta.
+
+Launch native apps on a virtual screen, drive the bundled Bare browser, and
+save repeatable tests. Open a mirror to watch. You can take control in the
+mirror and return the same screen to the agent.
+
+Offstage directs routine app input to the agent screen. Apps run with your
+user permissions. Use it with agents and apps you trust. See
+[Security](SECURITY.md) for the isolation and diagnostic boundaries.
 
 offstage was called hyprcage before 0.10. To move an existing install, remove
 the old plugin (`/plugin uninstall hyprcage@hyprcage-mrwick1`), install the new
@@ -22,7 +31,7 @@ any other MCP client.
 ## Browser
 
 Bare is the bundled browser. Installation requires both `bare-mcp` and
-`bare-drive`, downloaded from the newest Bare release with checksum verification.
+`bare-drive`, verified against the Bare version in the Offstage release manifest.
 A missing or invalid download fails installation. Chrome is not required.
 
 The offstage MCP server exposes Bare's native tools as `browser_*`:
@@ -92,7 +101,7 @@ To pin the script itself to a version as well, fetch it from the tag:
 curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.1.0/install.sh | OFFSTAGE_VERSION=v0.1.0 bash
 ```
 
-**From source** (Go ≥ 1.24)
+**From source** (Go ≥ 1.27)
 
 ```
 git clone https://github.com/mrwick1/offstage && cd offstage
