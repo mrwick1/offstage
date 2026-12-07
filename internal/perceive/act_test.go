@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -648,17 +646,12 @@ func TestFindTimeout(t *testing.T) {
 // stubChoose replaces the probes of Choose for the test.
 func stubChoose(t *testing.T, apps bool, ocrPresent bool) {
 	t.Helper()
-	h, d, a, o := hasApps, ocrData, newATSPI, ownsPort
+	h, d, a, o := hasApps, ocrOK, newATSPI, ownsPort
 	ownsPort = func(*registry.Screen) bool { return true }
 	hasApps = func(context.Context, string) bool { return apps }
 	newATSPI = func(context.Context, string, int, int) (Source, error) { return &fakeSource{name: "atspi"}, nil }
-	ocrData = filepath.Join(t.TempDir(), "eng.traineddata")
-	if ocrPresent {
-		if err := os.WriteFile(ocrData, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() { hasApps, ocrData, newATSPI, ownsPort = h, d, a, o })
+	ocrOK = func() bool { return ocrPresent }
+	t.Cleanup(func() { hasApps, ocrOK, newATSPI, ownsPort = h, d, a, o })
 }
 
 func freePort(t *testing.T) int {

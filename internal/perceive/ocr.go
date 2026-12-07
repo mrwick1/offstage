@@ -12,11 +12,7 @@ import (
 	"syscall"
 
 	"github.com/hexadecimil/offstage/internal/screen"
-	"github.com/hexadecimil/offstage/internal/setup"
 )
-
-// OCRData is the path of the English language data.
-const OCRData = setup.OCRData
 
 const ocrHint = "run offstage setup"
 

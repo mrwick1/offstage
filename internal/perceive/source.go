@@ -3,10 +3,10 @@ package perceive
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/hexadecimil/offstage/internal/registry"
 	"github.com/hexadecimil/offstage/internal/screen"
+	"github.com/hexadecimil/offstage/internal/setup"
 )
 
 // Source reads the nodes of one screen.
@@ -30,7 +30,7 @@ type hitTester interface {
 
 // The probes of Choose, replaced in tests so that no test dials a real bus.
 var (
-	ocrData  = OCRData
+	ocrOK    = setup.HasEnglishOCR
 	hasApps  = HasApps
 	newCDP   = NewCDP
 	newATSPI = NewATSPI
@@ -52,9 +52,8 @@ const noSourceHint = "launch the app with debug=true, or run offstage setup for 
 // A windows-apps screen always reads through uia.
 // auto tries CDP when rec.DebugPort > 0, the process recorded as its
 // owner still listens on it and it answers, then AT-SPI when
-// HasApps, then OCR when OCRData exists. It returns CodeNoSource otherwise.
+// HasApps, then OCR when Tesseract has English data. It returns CodeNoSource otherwise.
 func Choose(ctx context.Context, rec *registry.Screen, cl screen.Surface, want string) (Source, error) {
-	ocrOK := func() bool { _, err := os.Stat(ocrData); return err == nil }
 	if rec.Kind == screen.KindApps {
 		if want != "auto" && want != "uia" {
 			return nil, fmt.Errorf("a windows-apps screen reads through uia, not %s", want)
@@ -74,7 +73,7 @@ func Choose(ctx context.Context, rec *registry.Screen, cl screen.Surface, want s
 		return newATSPI(ctx, rec.Name, rec.Width, rec.Height)
 	case "ocr":
 		if !ocrOK() {
-			return nil, screen.Errf(screen.CodeNoSource, "run offstage setup", "no OCR data at %s", ocrData)
+			return nil, screen.Errf(screen.CodeNoSource, "run offstage setup", "Tesseract has no English OCR data")
 		}
 		return newOCR(shotOf(cl)), nil
 	case "auto":

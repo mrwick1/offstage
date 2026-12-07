@@ -158,10 +158,10 @@ func runDoctor(e *Env) int {
 		}
 	}
 	tool("tesseract", "warn", "the OCR snapshot source needs it; `offstage setup` installs it")
-	if _, err := os.Stat(perceive.OCRData); err != nil {
-		add("ocr data", "warn", "no "+perceive.OCRData+"; run offstage setup")
+	if !setup.HasEnglishOCR() {
+		add("ocr data", "warn", "Tesseract has no English data. Run offstage setup")
 	} else {
-		add("ocr data", "ok", perceive.OCRData)
+		add("ocr data", "ok", "Tesseract lists English (eng)")
 	}
 
 	if len(setup.Missing()) > 0 {
