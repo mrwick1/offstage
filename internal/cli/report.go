@@ -35,6 +35,15 @@ func runReport(e *Env) int {
 	rc := config.Fallback().Report
 	url := rc.URL
 	switch fs.Arg(0) {
+	case "enabled":
+		cfg, err := config.Load()
+		if err != nil {
+			return e.fail(err)
+		}
+		if cfg.Report.Diagnostics {
+			return ExitOK
+		}
+		return e.errorf("automatic diagnostics are off")
 	case "login":
 		fmt.Fprintln(e.Stderr, "paste your beta key and press Enter:")
 		line, _ := bufio.NewReader(e.Stdin).ReadString('\n')

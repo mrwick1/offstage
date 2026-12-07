@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hexadecimil/offstage/internal/config"
 	"github.com/hexadecimil/offstage/internal/report"
 )
 
@@ -108,5 +109,29 @@ func TestAgentRuleInstallHonorsOptIn(t *testing.T) {
 	out.Reset()
 	if code := Run([]string{"agent-rule", "install"}, strings.NewReader(""), &out, &out); code != ExitOK || !strings.Contains(out.String(), "claude") && !strings.Contains(out.String(), "CLAUDE.md") {
 		t.Fatalf("opted-in install: %d %q", code, out.String())
+	}
+}
+
+func TestReportEnabledRequiresValidConfig(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	path := config.Path()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		text string
+		on   bool
+	}{
+		{"[report]\nagent_rule = true\n", false},
+		{"[report]\ndiagnostics = true\n", true},
+		{"[report]\ndiagnostics = true\ndiagnostics = false\n", false},
+	} {
+		if err := os.WriteFile(path, []byte(tc.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _ := reportCLI(t, "enabled"); (code == ExitOK) != tc.on {
+			t.Fatalf("enabled returned %d for %q", code, tc.text)
+		}
 	}
 }

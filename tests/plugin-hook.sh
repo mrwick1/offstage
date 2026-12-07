@@ -16,7 +16,15 @@ case "\$*" in *v1/ping*) echo "\$*" > $tmp/ping-args; cat > $tmp/ping-stdin; exi
 printf '{\n  "version": "%s"\n}\n' "\$(cat $tmp/latest)"
 EOF
 printf '#!/bin/sh\necho "$*" >> %s/claude-ran\n' "$tmp" > "$tmp/stub/claude"
-printf '#!/bin/sh\necho "$*" >> %s/offstage-ran\necho noise\n' "$tmp" > "$tmp/stub/offstage"
+cat > "$tmp/stub/offstage" <<'STUB'
+#!/bin/sh
+if [ "$*" = 'report enabled' ]; then
+  grep -q '^diagnostics = true' "$HOME/.config/offstage/config.toml"
+  exit $?
+fi
+echo "$*" >> "$XDG_STATE_HOME/../offstage-ran"
+echo noise
+STUB
 chmod +x "$tmp/stub/"*
 run() { HOME=$tmp/home XDG_STATE_HOME=$tmp/home/state PATH=$tmp/stub:/usr/bin:/bin \
   bash "$tmp/plugin/bin/offstage-hook" session-start </dev/null; }
@@ -26,7 +34,7 @@ echo 0.11.0-beta.10 > "$tmp/latest"
 out=$(run); sleep 0.5
 python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"systemMessage\"].startswith(\"offstage 0.11.0-beta.10 is out\")" "$out" || fail "no update note: $out"
 grep -q 'plugin update offstage@offstage-mrwick1' "$tmp/claude-ran" || fail "claude plugin update did not run"
-grep -q session-start "$tmp/offstage-ran" || fail "the offstage hook did not run"
+grep -q session-start "$tmp/home/offstage-ran" || fail "the offstage hook did not run"
 [ ! -e "$tmp/ping-args" ] || fail "pinged without a beta key"
 
 rm "$tmp/claude-ran"; out=$(run); sleep 0.5

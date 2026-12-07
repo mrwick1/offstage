@@ -4,9 +4,13 @@
 # plugin can start before the MCP launcher has fetched the binary).
 # On session-start it also checks, at most once an hour, whether the beta
 # branch pins another plugin version, and starts the update in the background.
-# Once a day it brings bare to its newest release in the background.
 root=$(cd "$(dirname "$0")/.." && pwd)
 note=
+bin=$(command -v offstage 2>/dev/null || true)
+[ -z "$bin" ] && [ -x "$HOME/.local/bin/offstage" ] && bin=$HOME/.local/bin/offstage
+# Git Bash on Windows: the user-level install of install.ps1.
+[ -z "$bin" ] && [ -n "${LOCALAPPDATA:-}" ] && [ -x "$(cygpath -u "$LOCALAPPDATA" 2>/dev/null)/offstage/bin/offstage.exe" ] \
+  && bin=$(cygpath -u "$LOCALAPPDATA")/offstage/bin/offstage.exe
 if [ "${1:-}" = session-start ] && [ -z "${OFFSTAGE_NO_UPDATE_CHECK:-}" ]; then
   state=${XDG_STATE_HOME:-$HOME/.local/state}/offstage
   now=$(date +%s)
@@ -25,19 +29,13 @@ if [ "${1:-}" = session-start ] && [ -z "${OFFSTAGE_NO_UPDATE_CHECK:-}" ]; then
     cfg=${XDG_CONFIG_HOME:-}
     [ -z "$cfg" ] && [ -n "${APPDATA:-}" ] && cfg=$(cygpath -u "$APPDATA" 2>/dev/null)
     key=${OFFSTAGE_BETA_KEY:-$(cat "${cfg:-$HOME/.config}/offstage/beta-key" 2>/dev/null)}
-    optin=$(awk '/^[ \t]*\[/ { t = ($0 ~ /^[ \t]*\[report\]/) } t && /^[ \t]*diagnostics[ \t]*=[ \t]*true([ \t#]|$)/ { f = 1 } END { print f + 0 }' \
-      "${cfg:-$HOME/.config}/offstage/config.toml" 2>/dev/null)
-    if [ "$optin" = 1 ] && [ -n "$key" ] && [ -n "$have" ]; then
+    if [ -n "$key" ] && [ -n "$have" ] && [ -n "$bin" ] &&
+      "$bin" report enabled >/dev/null 2>&1; then
       case $(uname -s) in MINGW* | MSYS* | CYGWIN*) os=windows ;; *) os=linux ;; esac
       (printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -m 5 -o /dev/null -H @- \
         -H 'Content-Type: application/json' -d "{\"version\":\"$have\",\"platform\":\"$os\"}" \
         https://beta.mrwick.dev/v1/ping >/dev/null 2>&1 &)
     fi
-    # The installer compares checksums: a current bare costs one small download.
-    case $(uname -s) in
-      MINGW* | MSYS* | CYGWIN*) (powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$root/install.ps1")" -BareOnly </dev/null >/dev/null 2>&1 &) ;;
-      *) (bash "$root/install.sh" --bare-only </dev/null >/dev/null 2>&1 &) ;;
-    esac
   fi
   if due update-check 3600; then
     latest=$(curl -fsS -m 2 https://raw.githubusercontent.com/mrwick1/offstage/beta/.claude-plugin/plugin.json 2>/dev/null | ver)
@@ -52,11 +50,6 @@ if [ "${1:-}" = session-start ] && [ -z "${OFFSTAGE_NO_UPDATE_CHECK:-}" ]; then
     fi
   fi
 fi
-bin=$(command -v offstage 2>/dev/null || true)
-[ -z "$bin" ] && [ -x "$HOME/.local/bin/offstage" ] && bin=$HOME/.local/bin/offstage
-# Git Bash on Windows: the user-level install of install.ps1.
-[ -z "$bin" ] && [ -n "${LOCALAPPDATA:-}" ] && [ -x "$(cygpath -u "$LOCALAPPDATA" 2>/dev/null)/offstage/bin/offstage.exe" ] \
-  && bin=$(cygpath -u "$LOCALAPPDATA")/offstage/bin/offstage.exe
 rc=0
 [ -n "$bin" ] && { "$bin" "$@" >/dev/null; rc=$?; }
 [ -n "$note" ] && printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s Tell the human once."}}\n' "$note" "$note"
