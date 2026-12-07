@@ -1,8 +1,8 @@
 # offstage
 
 A separate desktop for coding agents on Hyprland. The stable Linux release
-supports x86-64 Arch, Omarchy, openSUSE Tumbleweed, Ubuntu 26.04 LTS, and
-Debian 13. Windows remains in beta.
+supports x86-64 Arch, Omarchy, openSUSE Tumbleweed, Ubuntu 26.04 LTS,
+Debian 13, and [Fedora 45](#install). Windows remains in beta.
 
 Launch native apps on a virtual screen, drive the bundled Bare browser, and
 save repeatable tests. Open a mirror to watch. You can take control in the
@@ -123,7 +123,7 @@ reboot. Headless browser workflows do not need a Hyprland session.
 Install the latest stable release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.11.3/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.11.4/install.sh | bash
 offstage doctor
 ```
 
