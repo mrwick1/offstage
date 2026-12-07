@@ -276,6 +276,10 @@ func Claim(rec *registry.Screen, app registry.App, before map[uint64]bool, launc
 		}
 		pid := pidOf(h)
 		img := imageOf(pid)
+		// Leave a packaged app's splash frame alone until its content is attached.
+		if img == "applicationframehost.exe" && owner(h) == pid {
+			continue
+		}
 		if !ours(pid, []registry.App{app}, tree) && img != "applicationframehost.exe" && (want == "" || img != want) {
 			continue
 		}
