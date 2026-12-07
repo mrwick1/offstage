@@ -1,7 +1,8 @@
 # offstage
 
-A separate desktop for coding agents on Hyprland. The Linux release targets
-x86-64 Arch/Omarchy and openSUSE with Claude Code and Codex. Windows remains in beta.
+A separate desktop for coding agents on Hyprland. The current stable Linux
+release targets x86-64 Arch, Omarchy, and openSUSE Tumbleweed. The v0.11.2
+candidate adds Ubuntu and Debian. Windows remains in beta.
 
 Launch native apps on a virtual screen, drive the bundled Bare browser, and
 save repeatable tests. Open a mirror to watch. You can take control in the
@@ -101,6 +102,31 @@ To pin the script itself to a version as well, fetch it from the tag:
 curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.1.0/install.sh | OFFSTAGE_VERSION=v0.1.0 bash
 ```
 
+**Ubuntu and Debian candidate (x86-64)**
+
+The v0.11.2 candidate includes a verified Cage build for each distribution.
+For desktop features, start Offstage from a Hyprland session. On Ubuntu 26.04
+LTS, install Hyprland from the Ubuntu archive. On Debian 13, enable
+[trixie-backports](https://backports.debian.org/Instructions/) and install
+the tested compositor and libraries:
+
+```sh
+sudo apt update
+sudo apt install hyprland/trixie-backports libxkbcommon0/trixie-backports \
+  libwayland-server0/trixie-backports libwayland-client0/trixie-backports
+```
+
+Use a kernel with graphics driver support. In the Debian cloud VM, the
+regular `linux-image-amd64` kernel supplied the VirtIO GPU driver after a
+reboot. Headless browser workflows do not need a Hyprland session.
+
+Install the candidate from its tag:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.11.2/install.sh | OFFSTAGE_VERSION=v0.11.2 bash
+offstage doctor
+```
+
 **From source** (Go ≥ 1.27)
 
 ```
@@ -124,8 +150,9 @@ Install the Windows beta from PowerShell. It needs no admin rights.
 The script verifies the four Windows executables against `release.tsv` before
 it installs them in `%LOCALAPPDATA%\offstage\bin`. It writes the configuration
 to `%APPDATA%\offstage` and registers the MCP server with Claude Code and Codex.
-Set `$env:OFFSTAGE_VERSION` to install a specific tag. Older prereleases without
-a manifest require a pin. The Claude Code plugin launcher uses the same script.
+Use `-Channel stable` to select the latest stable tag or set
+`$env:OFFSTAGE_VERSION` to pin a specific tag. Older prereleases without a
+manifest require a pin. The Claude Code plugin launcher uses the same script.
 
 - **Tools**: the `browser_*` tools and `report_issue`, plus the native app
   tools below.
