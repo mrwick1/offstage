@@ -47,3 +47,24 @@ func TestFindRequiresBothExecutables(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPinnedPayloadDoesNotUseBareFromPATH(t *testing.T) {
+	installed, path := t.TempDir(), t.TempDir()
+	place := func(dir, name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	place(installed, "release.tsv")
+	place(installed, "bare-mcp")
+	place(path, "bare-mcp")
+	place(path, "bare-drive")
+	if _, err := find(installed, "", path); err == nil {
+		t.Fatal("found a browser outside the incomplete pinned payload")
+	}
+	place(installed, "bare-drive")
+	if got, err := find(installed, "", path); err != nil || got != filepath.Join(installed, "bare-mcp") {
+		t.Fatalf("find: %q, %v", got, err)
+	}
+}
