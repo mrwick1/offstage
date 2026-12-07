@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -204,6 +205,19 @@ func writeFile(path string, data []byte) error {
 // Load reads checkpoint run/name and its PNG. The run must exist and belong
 // to the caller.
 func Load(run, name string, id session.Identity) (*Checkpoint, []byte, error) {
+	return load(run, name, id, 0)
+}
+
+// LoadLimited applies the same ownership check as Load and reads at most
+// maxBytes plus one byte to detect a frame that exceeds the limit.
+func LoadLimited(run, name string, id session.Identity, maxBytes int64) (*Checkpoint, []byte, error) {
+	if maxBytes <= 0 {
+		return nil, nil, errors.New("checkpoint byte limit must be positive")
+	}
+	return load(run, name, id, maxBytes)
+}
+
+func load(run, name string, id session.Identity, maxBytes int64) (*Checkpoint, []byte, error) {
 	if err := ValidName("run", run); err != nil {
 		return nil, nil, err
 	}
@@ -233,8 +247,29 @@ func Load(run, name string, id session.Identity) (*Checkpoint, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	data, err := os.ReadFile(c.Path)
-	return c, data, err
+	if maxBytes == 0 {
+		data, err := os.ReadFile(c.Path)
+		return c, data, err
+	}
+	f, err := os.Open(c.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(data)) == maxBytes {
+		var extra [1]byte
+		if _, err := io.ReadFull(f, extra[:]); err != io.EOF {
+			if err == nil {
+				err = errors.New("checkpoint exceeds the byte limit")
+			}
+			return nil, nil, err
+		}
+	}
+	return c, data, nil
 }
 
 // The metadata rename commits the new frame. A failed write leaves the old

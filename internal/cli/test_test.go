@@ -170,3 +170,54 @@ func TestTestRejectsBadVar(t *testing.T) {
 		}
 	}
 }
+
+func TestTestHTMLReport(t *testing.T) {
+	dir := suiteDir(t, "a&review", "b")
+	path := filepath.Join(t.TempDir(), "review.html")
+	fakeSuite(t, "FAILED 1/2 passed, 1 workers, 10 ms\nFAIL b (step line 4, not_found): raw-command-secret\nnetwork trace secret", false)
+	if code, _, stderr := runTestCmd(dir, "--html", path); code != 1 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"a&amp;review", "Passed", "Failed", "Line 4", "Element not found"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+	for _, omit := range []string{"<script", "raw-command-secret", "network trace secret", "data:image/png"} {
+		if strings.Contains(string(data), omit) {
+			t.Errorf("report contains %q", omit)
+		}
+	}
+}
+
+func TestTestHTMLPartialAndWriteFailure(t *testing.T) {
+	dir := suiteDir(t, "a", "b", "c")
+	parent := t.TempDir()
+	path := filepath.Join(parent, "partial.html")
+	fakeSuite(t, "FAILED 1/3 passed, 1 workers, 10 ms\nFAIL b (step line 2, expect): actual secret", false)
+	if code, _, stderr := runTestCmd(dir, "--html", path); code != 2 || !strings.Contains(stderr, "does not match") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if !strings.Contains(got, "Incomplete") || strings.Count(got, ">Unknown<") != 2 ||
+		!strings.Contains(got, "Line 2 · Expectation not met") || strings.Contains(got, "actual secret") {
+		t.Fatal(got)
+	}
+
+	fakeSuite(t, "FAILED 2/3 passed, 1 workers, 10 ms\nFAIL b (step line 2, expect): actual secret", false)
+	if code, _, stderr := runTestCmd(dir, "--html", path); code != 1 || !strings.Contains(stderr, "HTML review") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	fakeSuite(t, "ok 3/3 passed, 1 workers, 10 ms", false)
+	if code, _, stderr := runTestCmd(dir, "--html", filepath.Join(parent, "passed.html")); code != 0 || stderr != "" {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
