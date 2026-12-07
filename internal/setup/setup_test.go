@@ -27,6 +27,7 @@ func TestInstallArgv(t *testing.T) {
 	}{
 		{"arch", []string{"pacman"}, []string{"pacman", "-S", "--needed", "--noconfirm", "cage", "ffmpeg"}},
 		{"opensuse", []string{"zypper"}, []string{"zypper", "--non-interactive", "install", "--no-recommends", "cage", "ffmpeg"}},
+		{"apt", []string{"apt-get"}, []string{"apt-get", "install", "-y", "--no-install-recommends", "cage", "ffmpeg"}},
 	}
 	for _, c := range cases {
 		got, err := InstallArgv(fakeLook(c.present...), pkgs)
@@ -72,6 +73,14 @@ func TestInstallArgvZypperNames(t *testing.T) {
 	got, _ = InstallArgv(fakeLook("pacman"), []string{"tesseract", "tesseract-data-eng"})
 	if want := []string{"pacman", "-S", "--needed", "--noconfirm", "tesseract", "tesseract-data-eng"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestInstallArgvAPTNames(t *testing.T) {
+	got, err := InstallArgv(fakeLook("apt-get"), []string{"tesseract", "tesseract-data-eng"})
+	want := []string{"apt-get", "install", "-y", "--no-install-recommends", "tesseract-ocr", "tesseract-ocr-eng"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, %v, want %v", got, err, want)
 	}
 }
 

@@ -8,7 +8,7 @@
 # What it does, in order, skipping what is already there:
 #   1. cage (the agent's compositor), ffmpeg, wl-clipboard, tesseract and its
 #      English data (OCR snapshots), and at-spi2-core (the a11y bus that
-#      snapshots of GTK and Qt apps read), through pacman or zypper. sudo asks
+#      snapshots of GTK and Qt apps read), through pacman, zypper, or APT. sudo asks
 #      for your password once.
 #   2. the offstage binary for this machine, from the GitHub release, checksum
 #      verified against the SHA256SUMS published with it, into ~/.local/bin.
@@ -62,7 +62,7 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
 fi
 # package:proof. The proof is a binary in PATH, or a file when it starts with /.
 PACKAGES=(cage:cage ffmpeg:ffmpeg wl-clipboard:wl-copy tesseract:tesseract
-  tesseract-data-eng:/usr/share/tessdata/eng.traineddata
+  tesseract-data-eng:tesseract-eng
   at-spi2-core:/usr/share/dbus-1/services/org.a11y.Bus.service
   libxkbcommon:ldconfig:libxkbcommon.so.0)
 
@@ -89,6 +89,10 @@ missing_packages() {
         # Read the whole cache so ldconfig can exit without SIGPIPE.
         PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null |
           awk -v lib="${c#ldconfig:}" '$1 == lib { found = 1 } END { exit !found }' || echo "${p%%:*}" ;;
+      tesseract-eng)
+        if ! { tesseract --list-langs 2>/dev/null || true; } | grep -x 'eng' >/dev/null; then
+          echo "${p%%:*}"
+        fi ;;
       /*) [ -e "$c" ] || echo "${p%%:*}" ;;
       *) have "$c" || echo "${p%%:*}" ;;
     esac
@@ -105,9 +109,19 @@ zypper_name() {
   esac
 }
 
+apt_name() {
+  case $1 in
+    tesseract) echo tesseract-ocr ;;
+    tesseract-data-eng) echo tesseract-ocr-eng ;;
+    libxkbcommon) echo libxkbcommon0 ;;
+    *) echo "$1" ;;
+  esac
+}
+
 pm_install() {
   if have pacman; then echo "pacman -S --needed --noconfirm"
   elif have zypper; then echo "zypper --non-interactive install --no-recommends"
+  elif have apt-get; then echo "apt-get install -y --no-install-recommends"
   else return 1; fi
 }
 
@@ -116,10 +130,14 @@ install_packages() {
   local pm
   mapfile -t missing < <(missing_packages)
   if [ -z "${missing[0]:-}" ]; then say "packages already installed"; return; fi
-  pm=$(pm_install) || die "no pacman or zypper: install ${missing[*]} with your package manager, then rerun"
-  if [ "${pm%% *}" = zypper ]; then
-    local i; for i in "${!missing[@]}"; do missing[i]=$(zypper_name "${missing[i]}"); done
-  fi
+  pm=$(pm_install) || die "no pacman, zypper, or apt-get: install ${missing[*]} with your package manager, then rerun"
+  local i
+  for i in "${!missing[@]}"; do
+    case ${pm%% *} in
+      zypper) missing[i]=$(zypper_name "${missing[i]}") ;;
+      apt-get) missing[i]=$(apt_name "${missing[i]}") ;;
+    esac
+  done
   say "installing ${missing[*]} (sudo will ask for your password)"
   if sudo -n true 2>/dev/null || [ -t 0 ]; then
     sudo $pm "${missing[@]}" || die "package install failed"

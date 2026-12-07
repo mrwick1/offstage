@@ -2,7 +2,6 @@ package perceive
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -102,9 +101,7 @@ func TestChooseDesktopOrder(t *testing.T) {
 			t.Fatalf("port=%d apps=%v: got %v, %v, want %s", c.port, c.apps, src, err, c.want)
 		}
 	}
-	if err := os.Remove(ocrData); err != nil {
-		t.Fatal(err)
-	}
+	ocrOK = func() bool { return false }
 	if _, err := ChooseDesktop(context.Background(), nil, target, "auto"); err == nil {
 		t.Fatal("no source accepted")
 	}
