@@ -1,8 +1,8 @@
 # offstage
 
-A separate desktop for coding agents on Hyprland. The current stable Linux
-release targets x86-64 Arch, Omarchy, and openSUSE Tumbleweed. The v0.11.2
-candidate adds Ubuntu and Debian. Windows remains in beta.
+A separate desktop for coding agents on Hyprland. The stable Linux release
+supports x86-64 Arch, Omarchy, openSUSE Tumbleweed, Ubuntu 26.04 LTS, and
+Debian 13. Windows remains in beta.
 
 Launch native apps on a virtual screen, drive the bundled Bare browser, and
 save repeatable tests. Open a mirror to watch. You can take control in the
@@ -102,9 +102,9 @@ To pin the script itself to a version as well, fetch it from the tag:
 curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.1.0/install.sh | OFFSTAGE_VERSION=v0.1.0 bash
 ```
 
-**Ubuntu and Debian candidate (x86-64)**
+**Ubuntu and Debian (x86-64)**
 
-The v0.11.2 candidate includes a verified Cage build for each distribution.
+The installer uses a verified Cage build for each distribution.
 For desktop features, start Offstage from a Hyprland session. On Ubuntu 26.04
 LTS, install Hyprland from the Ubuntu archive. On Debian 13, enable
 [trixie-backports](https://backports.debian.org/Instructions/) and install
@@ -120,10 +120,10 @@ Use a kernel with graphics driver support. In the Debian cloud VM, the
 regular `linux-image-amd64` kernel supplied the VirtIO GPU driver after a
 reboot. Headless browser workflows do not need a Hyprland session.
 
-Install the candidate from its tag:
+Install the latest stable release:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.11.2/install.sh | OFFSTAGE_VERSION=v0.11.2 bash
+curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.11.3/install.sh | bash
 offstage doctor
 ```
 
