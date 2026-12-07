@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hexadecimil/offstage/internal/audit"
 	"github.com/hexadecimil/offstage/internal/report"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -31,7 +30,7 @@ func saveTest(in saveTestIn) (*mcp.CallToolResult, error) {
 	if in.Session == "" {
 		in.Session = "main"
 	}
-	id, _ := audit.Session()
+	id, _ := journalIdentity()
 	var kept []report.JournalEntry
 	failed := 0
 	for _, e := range report.SessionJournalEntries(id) {
