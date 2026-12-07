@@ -84,6 +84,14 @@ func TestInstallArgvAPTNames(t *testing.T) {
 	}
 }
 
+func TestInstallArgvDNFNames(t *testing.T) {
+	got, err := InstallArgv(fakeLook("dnf"), []string{"cage", "ffmpeg", "tesseract", "tesseract-data-eng", "wl-clipboard"})
+	want := []string{"dnf", "-y", "--setopt=install_weak_deps=False", "install", "cage", "ffmpeg-free", "tesseract", "tesseract-langpack-eng", "wl-clipboard"}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, %v, want %v", got, err, want)
+	}
+}
+
 func TestNotifydUnitExecStart(t *testing.T) {
 	got := string(notifydUnit(`/opt/my bin/100%/offstage`))
 	if !strings.Contains(got, `ExecStart="/opt/my bin/100%%/offstage" notifyd`+"\n") {
