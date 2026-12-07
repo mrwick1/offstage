@@ -286,6 +286,24 @@ Existing standalone Bare registrations stay unchanged.
 `offstage doctor` fails when either browser binary is missing.
 Report a Bare problem with `report_issue`, area `bare`.
 
+## Update or roll back
+
+Run the PowerShell installer again to update the installed channel. Restart
+your MCP client so it uses the new executables.
+
+To return to a previous release, pin its tag in a new PowerShell window.
+This example reinstalls v0.11.3 and keeps your settings and browser profiles.
+
+```powershell
+$env:OFFSTAGE_VERSION = 'v0.11.3'
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1)))
+Remove-Item Env:OFFSTAGE_VERSION
+```
+
+If you use the beta plugin, it may resume updates on the next agent start.
+Run the installer with `-BareOnly` to repair the managed payload for the
+installed tag.
+
 ## Uninstall
 
 Run the installer again with `-Uninstall`. This removes the managed payload and MCP registrations. Saved settings and browser profiles stay.
@@ -294,8 +312,8 @@ Run the installer again with `-Uninstall`. This removes the managed payload and 
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1))) -Uninstall
 ```
 
-It removes the offstage registration from Claude Code and Codex, the binary and
-the state of offstage. It also removes bare, if the installer put it there. Chrome and ffmpeg stay. For the plugin, also run
+The managed payload includes the bundled Bare executables. If you installed
+the Claude Code plugin, also run
 `/plugin uninstall offstage@offstage-mrwick1` in Claude Code.
 
 ## Known limits
