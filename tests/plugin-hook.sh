@@ -12,7 +12,10 @@ cp "$here/bin/offstage-hook" "$tmp/plugin/bin/"
 printf '{\n  "version": "0.11.0-beta.9"\n}\n' > "$tmp/plugin/.claude-plugin/plugin.json"
 cat > "$tmp/stub/curl" <<EOF
 #!/bin/sh
-case "\$*" in *v1/ping*) echo "\$*" > $tmp/ping-args; cat > $tmp/ping-stdin; exit 0 ;; esac
+case "\$*" in
+  *v1/ping*) echo "\$*" > $tmp/ping-args; cat > $tmp/ping-stdin; exit 0 ;;
+  *releases/latest*) printf 'https://github.com/mrwick1/offstage/releases/tag/v%s' "\$(cat $tmp/latest)"; exit 0 ;;
+esac
 printf '{\n  "version": "%s"\n}\n' "\$(cat $tmp/latest)"
 EOF
 printf '#!/bin/sh\necho "$*" >> %s/claude-ran\n' "$tmp" > "$tmp/stub/claude"
@@ -65,4 +68,12 @@ rm "$tmp/ping-args"; echo $(( $(date +%s) - 3700 )) > "$tmp/home/state/offstage/
 out=$(run); sleep 0.5
 [ ! -e "$tmp/ping-args" ] || fail "pinged twice in one day"
 
+printf '{\n  "version": "0.11.0"\n}\n' > "$tmp/plugin/.claude-plugin/plugin.json"
+printf '0.11.1\n' > "$tmp/latest"
+echo 0 > "$tmp/home/state/offstage/update-check"
+touch "$tmp/claude-ran"
+before=$(wc -l < "$tmp/claude-ran")
+out=$(run)
+grep -q '0.11.1 is available' <<< "$out" || fail "missing stable update notice"
+[ "$before" = "$(wc -l < "$tmp/claude-ran")" ] || fail "stable started an automatic update"
 echo PASS
