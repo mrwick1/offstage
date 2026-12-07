@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/hexadecimil/offstage/internal/config"
 	"github.com/hexadecimil/offstage/internal/mirror"
@@ -49,17 +50,33 @@ func runMirror(e *Env) int {
 func runMirrorOpen(e *Env) int {
 	fs := e.flags("mirror")
 	closeIt := fs.Bool("close", false, "close the mirror instead of opening it")
+	recoverIt := fs.Bool("recover", false, "Linux: return a screen from a controller that has exited")
 	if err := e.parse(fs); err != nil {
 		return ExitUsage
 	}
-	if fs.NArg() != 1 {
-		return e.errorf("usage: offstage mirror [-close] <screen>")
+	if fs.NArg() != 1 || (*closeIt && *recoverIt) {
+		return e.errorf("usage: offstage mirror [-close | -recover] <screen>")
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		return e.fail(err)
 	}
 	name := screen.Prefixed(fs.Arg(0), cfg.OutputPrefix)
+	if *recoverIt {
+		if runtime.GOOS != "linux" {
+			return e.errorf("mirror recovery is available on Linux")
+		}
+		ok, err := screen.Recover(name)
+		if err != nil {
+			return e.fail(err)
+		}
+		if ok {
+			fmt.Fprintln(e.Stdout, "Control returned to the agent.")
+		} else {
+			fmt.Fprintln(e.Stdout, "The screen has no takeover lease.")
+		}
+		return ExitOK
+	}
 	c, err := screen.Connect(cfg)
 	if err != nil {
 		return e.fail(err)
@@ -68,8 +85,13 @@ func runMirrorOpen(e *Env) int {
 	if err != nil {
 		return e.fail(err)
 	}
+	release, err := screen.Gate(rec.Name)
+	if err != nil {
+		return e.fail(err)
+	}
+	defer release()
 	if *closeIt {
-		screen.StopMirror(name)
+		screen.StopMirror(rec.Name)
 		return ExitOK
 	}
 	exe, err := os.Executable()

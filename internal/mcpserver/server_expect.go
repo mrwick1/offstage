@@ -13,6 +13,7 @@ import (
 	"github.com/hexadecimil/offstage/internal/devtools"
 	"github.com/hexadecimil/offstage/internal/perceive"
 	"github.com/hexadecimil/offstage/internal/redact"
+	"github.com/hexadecimil/offstage/internal/screen"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -169,6 +170,14 @@ func (s *Server) conditionWait(parent context.Context, in expectIn) (*mcp.CallTo
 		return interrupt()
 	}
 	rec, _, err := s.resolve(in.Screen, false)
+	if err == nil && in.Action != nil {
+		release, gateErr := screen.Gate(rec.Name)
+		if gateErr != nil {
+			s.mu.Unlock()
+			return nil, gateErr
+		}
+		release()
+	}
 	var d *devtools.Session
 	var cursor devtools.Cursor
 	if err == nil && network {
@@ -321,10 +330,18 @@ func (s *Server) conditionWait(parent context.Context, in expectIn) (*mcp.CallTo
 			e = fmt.Errorf("screen replaced before action")
 		}
 		if e == nil {
+			release, gateErr := s.gateTarget(in.Screen, current)
+			if gateErr != nil {
+				s.mu.Unlock()
+				return nil, gateErr
+			}
 			out.ActionID = rand.Text()
 			action := *in.Action
 			action.Screen = in.Screen
-			_, e = s.actContext(ctx, action)
+			func() {
+				defer release()
+				_, e = s.actContext(ctx, action)
+			}()
 			entry := audit.Record("act", action, e, audit.WithActionID(out.ActionID), audit.WithTaskID(current.TaskID), audit.WithScreenInstance(identity))
 			actionEntry = &entry
 		}

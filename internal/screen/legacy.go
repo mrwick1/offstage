@@ -166,7 +166,7 @@ func destroyLegacy(c *Ctx, rec *registry.Screen) error {
 		sysd.DisarmTimer(sysd.GCTimerName(rec.Name))
 		sysd.ResetFailed(rec.Slice)
 	}
-	if err := registry.Delete(rec.Name); err != nil {
+	if err := deleteCageRecord(rec.Name); err != nil {
 		return err
 	}
 	if c.Cfg.Notify {

@@ -193,17 +193,9 @@ var journalMu sync.Mutex
 
 // bareClient finds, or starts, the Bare client for the call and removes the
 // screen argument. The caller holds s.mu.
-func (s *Server) bareClient(ctx context.Context, args map[string]any, hasWindow bool) (*mcp.ClientSession, string, error) {
+func (s *Server) bareClient(ctx context.Context, args map[string]any, hasWindow bool, rec *registry.Screen) (*mcp.ClientSession, string, error) {
 	key := ""
-	if v, ok := args["screen"]; ok {
-		screenName, ok := v.(string)
-		if !ok || screenName == "" {
-			return nil, "", fmt.Errorf("screen must name an owned cage screen")
-		}
-		rec, _, err := s.resolve(screenName, false)
-		if err != nil {
-			return nil, "", err
-		}
+	if rec != nil {
 		if rec.Headed {
 			return nil, "", fmt.Errorf("use chrome_navigate, snapshot and act on a headed Chrome screen")
 		}
@@ -250,7 +242,31 @@ func (s *Server) callBare(ctx context.Context, name string, args map[string]any,
 		sessionName = "main"
 	}
 	s.mu.Lock()
-	b, key, err := s.bareClient(ctx, args, hasWindow)
+	var rec *registry.Screen
+	if v, ok := args["screen"]; ok {
+		nameArg, ok := v.(string)
+		if !ok || nameArg == "" {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("screen must name an owned cage screen")
+		}
+		var err error
+		rec, _, err = s.resolve(nameArg, false)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		if bareMutates(name) {
+			// Gate the resolved cage before starting its client and hold
+			// the gate through the end of the call.
+			release, err := screen.Gate(rec.Name)
+			if err != nil {
+				s.mu.Unlock()
+				return nil, err
+			}
+			defer release()
+		}
+	}
+	b, key, err := s.bareClient(ctx, args, hasWindow, rec)
 	var life *bareLife
 	var queue chan struct{}
 	if err == nil {

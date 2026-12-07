@@ -13,6 +13,7 @@ import (
 
 	"github.com/hexadecimil/offstage/internal/perceive"
 	"github.com/hexadecimil/offstage/internal/registry"
+	"github.com/hexadecimil/offstage/internal/screen"
 	"github.com/hexadecimil/offstage/internal/wl"
 )
 
@@ -148,6 +149,11 @@ func runAct(e *Env) int {
 		return e.fail(err)
 	}
 	defer src.Close()
+	release, err := screen.Gate(rec.Name)
+	if err != nil {
+		return e.fail(err)
+	}
+	defer release()
 	d, err := perceive.Act(ctx, cl, src, t, op)
 	if err != nil {
 		return e.fail(err)

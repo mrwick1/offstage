@@ -62,6 +62,7 @@ type Server struct {
 	cfg              config.Config
 	mu               sync.Mutex // one tool at a time: the Wayland client is single-threaded
 	ctx              *screen.Ctx
+	mutating         *mutationTarget // bound for one native call under mu
 	// tables holds one ref table per screen instance (tableKey), guarded by mu.
 	tables map[string]*perceive.Table
 	// devtools holds one DevTools session per screen instance (tableKey), guarded by mu.
@@ -221,19 +222,27 @@ func (s *Server) hypr() (*screen.Ctx, error) {
 // owner, touches the heartbeat and opens its Wayland connection, or the
 // Browser of a headless screen, on demand.
 func (s *Server) resolve(name string, withWL bool) (*registry.Screen, screen.Surface, error) {
-	c, err := s.hypr()
-	if err != nil {
-		return nil, nil, err
+	var rec *registry.Screen
+	if target := s.mutating; target != nil && (name == target.request || (target.record != nil && name == target.record.Name)) {
+		if target.resolveErr != nil {
+			return nil, nil, target.resolveErr
+		}
+		rec = target.record
+	} else {
+		c, err := s.hypr()
+		if err != nil {
+			return nil, nil, err
+		}
+		id := session.Current()
+		rec, err = screen.Resolve(c, name, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := screen.CheckOwner(rec, id); err != nil {
+			return nil, nil, err
+		}
+		_ = registry.Touch(rec.Name)
 	}
-	id := session.Current()
-	rec, err := screen.Resolve(c, name, id)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := screen.CheckOwner(rec, id); err != nil {
-		return nil, nil, err
-	}
-	_ = registry.Touch(rec.Name)
 	if !withWL {
 		return rec, nil, nil
 	}
@@ -505,6 +514,14 @@ func tool[In any](s *Server, srv *mcp.Server, name, desc string, h handler[In]) 
 	add(srv, name, desc, func(in In) (*mcp.CallToolResult, []audit.Option, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if nativeMutators[name] {
+			// Held for the whole call, a batch included: a takeover waits for it.
+			release, err := s.gateScreen(in)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer release()
+		}
 		var opts []audit.Option
 		if t := s.targets(name, in); t != nil {
 			opts = append(opts, audit.WithTarget(t))

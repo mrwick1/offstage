@@ -75,13 +75,23 @@ func releaseFn() {
 // File takes an exclusive lock on the file at path, waiting up to timeout.
 // Unlike Acquire it is not reentrant and does not touch the registry lock.
 func File(path string, timeout time.Duration) (release func(), err error) {
+	return fileWith(path, timeout, tryLock)
+}
+
+// FileShared takes a shared lock on the file at path, waiting up to timeout.
+// Any number of shared holders coexist; File waits for all of them.
+func FileShared(path string, timeout time.Duration) (release func(), err error) {
+	return fileWith(path, timeout, tryLockShared)
+}
+
+func fileWith(path string, timeout time.Duration, try func(*os.File) (bool, error)) (release func(), err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		held, ferr := tryLock(f)
+		held, ferr := try(f)
 		if ferr != nil {
 			f.Close()
 			return nil, ferr

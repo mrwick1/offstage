@@ -110,6 +110,8 @@ func EnsureDir() (string, error) {
 
 func Path(name string) string      { return filepath.Join(Dir(), name+".json") }
 func InnerPath(name string) string { return filepath.Join(Dir(), name+".inner") }
+func LeasePath(name string) string { return filepath.Join(Dir(), name+".lease") }
+func GatePath(name string) string  { return filepath.Join(Dir(), name+".gate") }
 func LockPath() string             { return filepath.Join(Dir(), ".lock") }
 
 // Save writes the record atomically.
@@ -164,9 +166,9 @@ func List() ([]*Screen, error) {
 	return out, nil
 }
 
-// Delete removes the record and the .inner file.
+// Delete removes the record, the .inner file and the takeover lease and gate.
 func Delete(name string) error {
-	for _, p := range []string{Path(name), InnerPath(name)} {
+	for _, p := range []string{Path(name), InnerPath(name), LeasePath(name), GatePath(name)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
