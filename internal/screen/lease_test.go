@@ -1,3 +1,5 @@
+//go:build linux
+
 package screen
 
 import (
@@ -115,12 +117,13 @@ func TestTakeoverDrainTimeoutWithdraws(t *testing.T) {
 	r2()
 }
 
-func TestPausedScreenRefusesActionsUntilResume(t *testing.T) {
+func TestPausedScreenRequiresCurrentHandbackToken(t *testing.T) {
 	rec := leaseRuntime(t, "hc-pause")
-	if _, err := Takeover(rec, "mirror", time.Second); err != nil {
+	lease, err := Takeover(rec, "mirror", time.Second)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := Gate(rec.Name)
+	_, err = Gate(rec.Name)
 	wantCode(t, err, CodeTakeover)
 	if !strings.Contains(err.Error(), "mirror") {
 		t.Errorf("error does not name the holder: %v", err)
@@ -130,10 +133,13 @@ func TestPausedScreenRefusesActionsUntilResume(t *testing.T) {
 	if info, _ := ReadLease(rec.Name); info.Holder != "mirror" {
 		t.Errorf("a refused takeover changed the lease: %+v", info)
 	}
-	if ok, err := Resume(rec.Name); !ok || err != nil {
+	if ok, err := Handback(rec.Name, "wrong-token"); ok || err == nil {
+		t.Fatalf("handback with the wrong token = %v, %v", ok, err)
+	}
+	if ok, err := Handback(rec.Name, lease.Token); !ok || err != nil {
 		t.Fatalf("resume = %v, %v", ok, err)
 	}
-	if ok, err := Resume(rec.Name); ok || err != nil {
+	if ok, err := Handback(rec.Name, lease.Token); ok || err != nil {
 		t.Fatalf("second resume = %v, %v", ok, err)
 	}
 	release, err := Gate(rec.Name)
@@ -141,27 +147,42 @@ func TestPausedScreenRefusesActionsUntilResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
+	next, err := Takeover(rec, "mirror", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := Handback(rec.Name, lease.Token); ok || err == nil {
+		t.Fatalf("a previous token ended the new takeover: %v, %v", ok, err)
+	}
+	if ok, err := Handback(rec.Name, next.Token); !ok || err != nil {
+		t.Fatalf("handback of the new lease = %v, %v", ok, err)
+	}
 }
 
-// A resume during the drain must not be undone when the drain ends.
-func TestResumeDuringDrainIsNotResurrected(t *testing.T) {
+// Recovery must never remove the marker of the live controller.
+func TestRecoveryRefusesLiveControllerDuringDrain(t *testing.T) {
 	rec := leaseRuntime(t, "hc-resume")
 	release, err := Gate(rec.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { _, err := Takeover(rec, "test", 5*time.Second); done <- err }()
+	go func() { _, err := Takeover(rec, "test", 2*time.Second); done <- err }()
+	deadline := time.Now().Add(time.Second)
 	for info, _ := ReadLease(rec.Name); info == nil; info, _ = ReadLease(rec.Name) {
+		if time.Now().After(deadline) {
+			release()
+			t.Fatal("takeover wrote no marker")
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err := Resume(rec.Name); err != nil {
+	ok, err := Recover(rec.Name)
+	release()
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	release()
-	wantCode(t, <-done, CodeTakeover)
-	if info, _ := ReadLease(rec.Name); info != nil {
-		t.Fatalf("resumed screen paused again: %+v", info)
+	if ok || err == nil {
+		t.Fatalf("recovery during live drain = %v, %v", ok, err)
 	}
 }
 
@@ -182,8 +203,8 @@ func TestLeaseNamesAreValidated(t *testing.T) {
 		if _, err := Gate(n); err == nil {
 			t.Errorf("Gate(%q) passed", n)
 		}
-		if _, err := Resume(n); err == nil {
-			t.Errorf("Resume(%q) passed", n)
+		if _, err := Recover(n); err == nil {
+			t.Errorf("Recover(%q) passed", n)
 		}
 	}
 }
@@ -201,10 +222,11 @@ func TestDestroyPausedScreen(t *testing.T) {
 		t.Fatal(err)
 	}
 	rel()
-	rec.CagePID, rec.CagePIDStart = os.Getpid(), 0
+	rec = saveFake(t, rec.Name)
 	if _, err := Takeover(rec, "test", time.Second); err != nil {
 		t.Fatal(err)
 	}
+	rec.CagePID = 0 // Do not signal the test process.
 	cfg := config.Default()
 	cfg.Notify = false
 	if err := Destroy(&Ctx{Cfg: cfg}, rec); err != nil {
@@ -247,7 +269,6 @@ func TestLeaseHelperProcess(t *testing.T) {
 			os.Stdout.WriteString("error " + err.Error() + "\n")
 			os.Exit(2)
 		}
-		rec.CagePID, rec.CagePIDStart = os.Getppid(), 0 // the test process is the cage
 		if _, err := Takeover(rec, "dying controller", time.Second); err != nil {
 			os.Stdout.WriteString("error " + err.Error() + "\n")
 			os.Exit(2)
@@ -324,7 +345,7 @@ func TestDeadControllerLeavesScreenPaused(t *testing.T) {
 	wantCode(t, err, CodeTakeover)
 	_, err = Takeover(rec, "new controller", time.Second)
 	wantCode(t, err, CodeTakeover) // not silently taken over from a dead holder
-	if ok, err := Resume(rec.Name); !ok || err != nil {
+	if ok, err := Recover(rec.Name); !ok || err != nil {
 		t.Fatalf("resume = %v, %v", ok, err)
 	}
 	release, err := Gate(rec.Name)

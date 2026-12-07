@@ -100,7 +100,7 @@ func Create(c *Ctx, opts CreateOptions) (*registry.Screen, error) {
 	useSystemd := sysd.Available()
 	if useSystemd {
 		if err := sysd.ArmTimer(sysd.GCTimerName(opts.Name), cfg.SafetyTimer, []string{exe, "gc"}); err != nil {
-			_ = registry.Delete(opts.Name)
+			_ = deleteCageRecord(opts.Name)
 			return nil, fmt.Errorf("arming the safety timer: %w", err)
 		}
 	}
@@ -147,16 +147,20 @@ func Create(c *Ctx, opts CreateOptions) (*registry.Screen, error) {
 	}
 	_ = cl
 
+	// Publish the cage identity before the mirror reads the record.
+	rec.State = "ready"
+	if err := registry.Save(rec); err != nil {
+		return fail(err)
+	}
+
 	// Step 7: the mirror.
 	if wsMirror != 0 {
 		if err := StartMirror(c, rec, exe, useSystemd); err != nil {
 			rec.WorkspaceMirror, rec.MirrorNote = 0, "the mirror could not be started: "+err.Error()
+			if err := registry.Save(rec); err != nil {
+				return fail(err)
+			}
 		}
-	}
-
-	rec.State = "ready"
-	if err := registry.Save(rec); err != nil {
-		return fail(err)
 	}
 	if cfg.Notify {
 		body := opts.Name

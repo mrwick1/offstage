@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/hexadecimil/offstage/internal/desktop"
+	"github.com/hexadecimil/offstage/internal/registry"
 	"github.com/hexadecimil/offstage/internal/screen"
 )
 
@@ -14,7 +15,7 @@ import (
 // read_selection presses ctrl+c and clipboard_set writes the clipboard, so
 // they count. TestEveryToolIsClassified keeps this list complete.
 var nativeMutators = map[string]bool{
-	"app_launch": true, "app_close": true, "chrome_navigate": true,
+	"app_launch": true, "app_close": true, "chrome_navigate": true, "mirror": true,
 	"click": true, "double_click": true, "move": true, "scroll": true, "drag": true,
 	"type": true, "key": true, "batch": true,
 	"act": true, "steps": true,
@@ -22,39 +23,55 @@ var nativeMutators = map[string]bool{
 }
 
 // bareReadOnly are the Bare tools that never change the page. Every other
-// Bare tool, one that a later Bare adds included, is a mutation. eval is
-// read-only by contract (see the tool description).
+// Bare tool is gated on a visible screen. JavaScript evaluation can mutate
+// the page even when a tool description asks callers to only observe.
 var bareReadOnly = map[string]bool{
 	"snapshot": true, "read": true, "find": true, "screenshot": true,
 	"console": true, "network": true, "diagnose": true, "sessions": true,
-	"eval": true, "save_state": true, "save_test": true,
+	"save_state": true, "save_test": true,
 }
 
 func bareMutates(name string) bool { return !bareReadOnly[name] }
 
-// gateScreen takes the gate of the screen that a native call targets. The
-// human's desktop has no lease. A call whose screen cannot be found passes:
-// its handler reports that.
+// gateScreen takes the gate for the resolved screen, including short names
+// and the default screen of the session.
 func (s *Server) gateScreen(in any) (func(), error) {
-	noop := func() {}
+	var a struct{ Screen string }
 	b, err := json.Marshal(in)
 	if err != nil {
-		return noop, nil
+		return nil, err
 	}
-	var a struct{ Screen string }
-	if json.Unmarshal(b, &a) != nil || desktop.IsDesktop(a.Screen) {
-		return noop, nil
+	if err := json.Unmarshal(b, &a); err != nil {
+		return nil, err
 	}
-	name := a.Screen
-	if name == "" {
-		rec, _, err := s.resolve("", false)
-		if err != nil {
-			return noop, nil
-		}
-		name = rec.Name
+	if desktop.IsDesktop(a.Screen) {
+		return func() {}, nil
 	}
-	if screen.ValidateName(name) != nil {
-		return noop, nil
+	rec, _, err := s.resolve(a.Screen, false)
+	if err != nil {
+		// Let the handler validate its arguments, but keep subsequent
+		// resolutions from switching to a screen that appeared meanwhile.
+		s.mutating = &mutationTarget{request: a.Screen, resolveErr: err}
+		return func() { s.mutating = nil }, nil
 	}
-	return screen.Gate(name)
+	return s.gateTarget(a.Screen, rec)
+}
+
+type mutationTarget struct {
+	request    string
+	record     *registry.Screen
+	resolveErr error
+}
+
+// gateTarget binds later resolutions in this call to the same screen.
+func (s *Server) gateTarget(name string, rec *registry.Screen) (func(), error) {
+	release, err := screen.Gate(rec.Name)
+	if err != nil {
+		return nil, err
+	}
+	s.mutating = &mutationTarget{request: name, record: rec}
+	return func() {
+		s.mutating = nil
+		release()
+	}, nil
 }

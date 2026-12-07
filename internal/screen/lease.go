@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/hexadecimil/offstage/internal/lock"
@@ -14,15 +16,16 @@ import (
 )
 
 // The takeover lease pauses the agent on one screen while the human drives
-// it. It is two files in the registry directory, so that it works across
+// it. Its files are in the registry directory, so it works across
 // processes (the MCP server, the CLI and the human's controller):
 //
 //   - <name>.lease exists while the screen is paused. Its content says who
-//     took it. Only Resume, or the removal of the screen, deletes it. A
-//     controller that dies leaves it behind: the screen stays paused.
+//     took it. Its controller can hand back a live lease. Recovery or
+//     teardown can remove a dead controller's marker.
 //   - <name>.gate is a flock. Every agent action that changes the screen
 //     holds it shared for the whole action (Gate). Takeover holds it
 //     exclusive for a moment, so it waits for the actions in flight.
+//   - .leases.lock serializes marker changes and cage record removal.
 //
 // Observation (screenshot, snapshot, find, read) never takes the gate.
 
@@ -99,83 +102,131 @@ func Takeover(rec *registry.Screen, holder string, drain time.Duration) (*Lease,
 	if err := ValidateName(rec.Name); err != nil {
 		return nil, err
 	}
-	if rec.Kind != "" {
-		return nil, errf(CodeUnsupportedKind, "only a cage screen can be taken over", "takeover does not work on %s screen %s", rec.Kind, rec.Name)
+	if runtime.GOOS != "linux" || rec.Kind != "" || rec.Version < RecordVersion {
+		return nil, errf(CodeUnsupportedKind, "only a Linux cage screen can be taken over", "takeover is unavailable on screen %s", rec.Name)
 	}
-	if !Alive(rec) {
-		return nil, errf(CodeDead, "offstage destroy "+rec.Name, "screen %s is dead: its cage is gone", rec.Name)
-	}
-	if _, err := registry.EnsureDir(); err != nil {
+	pid := os.Getpid()
+	start, err := session.ProcStart(pid)
+	if err != nil {
 		return nil, err
 	}
-	tok := make([]byte, 8)
-	_, _ = rand.Read(tok)
-	l := &Lease{Token: hex.EncodeToString(tok), Holder: holder, PID: os.Getpid(), State: LeaseDraining, Since: time.Now().UTC()}
-	l.PIDStart, _ = session.ProcStart(l.PID)
+	var token [16]byte
+	_, _ = rand.Read(token[:])
+	l := &Lease{Token: hex.EncodeToString(token[:]), Holder: holder, PID: pid, PIDStart: start, State: LeaseDraining, Since: time.Now().UTC()}
 	path := registry.LeasePath(rec.Name)
-	// Writing a temporary file and linking it makes the marker appear whole
-	// and fails if one exists: two takeovers never both win.
-	tmp := path + "." + l.Token
-	if err := writeLease(tmp, l); err != nil {
-		return nil, err
-	}
-	err := os.Link(tmp, path)
-	_ = os.Remove(tmp)
-	if errors.Is(err, os.ErrExist) {
-		cur, _ := ReadLease(rec.Name)
-		return nil, errf(CodeTakeover, "resume the screen first", "screen %s is already under human control (%s)", rec.Name, leaseWho(cur))
-	}
+	err = withLeaseLock(func() error {
+		current, err := registry.Load(rec.Name)
+		if err != nil || current.CagePID != rec.CagePID || current.CagePIDStart != rec.CagePIDStart ||
+			!current.CreatedAt.Equal(rec.CreatedAt) || current.State != "ready" || !Alive(current) {
+			return errf(CodeDead, "", "screen %s has closed or changed", rec.Name)
+		}
+		if err := leaseErr(rec.Name); err != nil {
+			return err
+		}
+		return writeLease(path, l)
+	})
 	if err != nil {
 		return nil, err
 	}
-	withdraw := func() {
-		if cur, _ := ReadLease(rec.Name); cur != nil && cur.Token == l.Token {
-			_ = os.Remove(path)
-		}
-	}
-	// New actions are refused from here on. Taking the gate exclusive waits
-	// for the ones that started before the marker.
+
+	// New actions see the marker. The exclusive gate drains those in flight.
 	release, err := lock.File(registry.GatePath(rec.Name), drain)
+	if err == nil {
+		defer release()
+		err = withLeaseLock(func() error {
+			cur, _ := ReadLease(rec.Name)
+			if cur == nil || cur.Token != l.Token {
+				return errf(CodeTakeover, "", "the takeover of screen %s ended while it drained", rec.Name)
+			}
+			l.State = LeaseHeld
+			return writeLease(path, l)
+		})
+	}
 	if err != nil {
-		withdraw()
 		if errors.Is(err, lock.ErrBusy) {
-			return nil, errf(CodeTimeout, "retry when the agent is idle", "an agent action on screen %s did not finish within %s", rec.Name, drain)
+			err = errf(CodeTimeout, "retry when the agent is idle", "an agent action on screen %s did not finish within %s", rec.Name, drain)
 		}
-		return nil, err
-	}
-	defer release()
-	// A Resume or a removal of the screen during the drain withdraws the
-	// marker: do not bring it back.
-	if cur, _ := ReadLease(rec.Name); cur == nil || cur.Token != l.Token {
-		return nil, errf(CodeTakeover, "", "the takeover of screen %s was withdrawn while it drained", rec.Name)
-	}
-	l.State = LeaseHeld
-	if err := writeLease(path, l); err != nil {
-		withdraw()
+		cleanup := withLeaseLock(func() error {
+			cur, _ := ReadLease(rec.Name)
+			if cur != nil && cur.Token == l.Token {
+				return os.Remove(path)
+			}
+			return nil
+		})
+		if cleanup != nil {
+			err = errors.Join(err, cleanup)
+		}
 		return nil, err
 	}
 	return l, nil
 }
 
-func leaseWho(l *LeaseInfo) string {
-	if l == nil || l.Holder == "" {
-		return "unknown holder"
+func withLeaseLock(fn func() error) error {
+	if _, err := registry.EnsureDir(); err != nil {
+		return err
 	}
-	return l.Holder
+	release, err := lock.File(filepath.Join(registry.Dir(), ".leases.lock"), gateWait)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn()
 }
 
-// Resume lets the agent act on the screen again. It is the explicit local
-// act that ends a takeover, also one whose controller died. It reports
-// whether the screen was paused.
-func Resume(name string) (bool, error) {
+// deleteCageRecord serializes teardown with marker creation and promotion.
+func deleteCageRecord(name string) error {
+	return withLeaseLock(func() error { return registry.Delete(name) })
+}
+
+// Handback ends a live lease. The controller must stop sending input and
+// release its virtual devices before calling this.
+func Handback(name, token string) (bool, error) {
+	return endLease(name, func(cur *LeaseInfo) error {
+		if token == "" || token != cur.Token || cur.State != LeaseHeld || cur.PID != os.Getpid() || !cur.HolderAlive {
+			return errf(CodeTakeover, "return control in the mirror that took it", "screen %s has a different controller", name)
+		}
+		return nil
+	})
+}
+
+// Recover ends a lease whose controller has exited. A live controller can
+// only hand back its own lease. A malformed marker requires screen teardown.
+func Recover(name string) (bool, error) {
+	return endLease(name, func(cur *LeaseInfo) error {
+		if cur.PID <= 0 || cur.PIDStart == 0 || cur.Token == "" {
+			return errf(CodeTakeover, "destroy the screen", "screen %s has an unreadable takeover marker", name)
+		}
+		start, err := session.ProcStart(cur.PID)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && start != cur.PIDStart) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return errf(CodeTakeover, "return control in the mirror that took it", "screen %s still has a live controller", name)
+	})
+}
+
+func endLease(name string, check func(*LeaseInfo) error) (bool, error) {
 	if err := ValidateName(name); err != nil {
 		return false, err
 	}
-	err := os.Remove(registry.LeasePath(name))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
+	var ended bool
+	err := withLeaseLock(func() error {
+		cur, err := ReadLease(name)
+		if err != nil || cur == nil {
+			return err
+		}
+		if err := check(cur); err != nil {
+			return err
+		}
+		if err := os.Remove(registry.LeasePath(name)); err != nil {
+			return err
+		}
+		ended = true
+		return nil
+	})
+	return ended, err
 }
 
 // Gate admits one agent action that changes the screen, or refuses it with

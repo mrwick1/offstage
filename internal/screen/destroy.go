@@ -67,7 +67,7 @@ func Destroy(c *Ctx, rec *registry.Screen) error {
 	if a := osfeat.Detect(c.Cfg).Audio; a != nil {
 		_ = a.Remove(rec.Name)
 	}
-	if err := registry.Delete(rec.Name); err != nil {
+	if err := deleteCageRecord(rec.Name); err != nil {
 		return err
 	}
 	if c.Cfg.Notify {

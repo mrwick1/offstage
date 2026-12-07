@@ -1,3 +1,5 @@
+//go:build linux
+
 package cli
 
 import (
@@ -22,7 +24,8 @@ func TestCLIMutationsRefusedWhilePaused(t *testing.T) {
 	if err := registry.Save(rec); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := screen.Takeover(rec, "mirror", time.Second); err != nil {
+	lease, err := screen.Takeover(rec, "mirror", time.Second)
+	if err != nil {
 		t.Fatal(err)
 	}
 	run := func(args ...string) (int, string) {
@@ -38,6 +41,8 @@ func TestCLIMutationsRefusedWhilePaused(t *testing.T) {
 		{"type", "hc-cli", "x"},
 		{"key", "hc-cli", "a"},
 		{"close", "hc-cli", "1"},
+		{"mirror", "-close", "hc-cli"},
+		{"mirror", "-recover", "hc-cli"},
 		{"clip", "set", "hc-cli", "x"},
 		{"launch", "hc-cli", "--", "true"},
 	} {
@@ -51,7 +56,7 @@ func TestCLIMutationsRefusedWhilePaused(t *testing.T) {
 			t.Errorf("%v was paused: %q", args, stderr)
 		}
 	}
-	if _, err := screen.Resume(rec.Name); err != nil {
+	if _, err := screen.Handback(rec.Name, lease.Token); err != nil {
 		t.Fatal(err)
 	}
 	if _, stderr := run("click", "hc-cli", "1", "1"); strings.Contains(stderr, "human_control") {
