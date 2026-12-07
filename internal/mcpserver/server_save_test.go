@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hexadecimil/offstage/internal/audit"
 	"github.com/hexadecimil/offstage/internal/bare"
+	"github.com/hexadecimil/offstage/internal/report"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -81,6 +83,39 @@ fill label="Email" "${TEXT_2}"
 	}
 	if _, err := saveTest(saveTestIn{Session: "none", Path: filepath.Join(t.TempDir(), "x.steps")}); err == nil {
 		t.Fatal("an empty journal was saved")
+	}
+}
+
+func TestSaveTestWithoutSessionID(t *testing.T) {
+	if path := os.Getenv("OFFSTAGE_TEST_SAVE_PATH"); path != "" {
+		audit.SetSession("", "codex")
+		journalCall("open", map[string]any{"url": "data:text/html," + filepath.Base(path)}, nil)
+		if _, err := saveTest(saveTestIn{Path: path}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	root := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", root)
+	if err := report.LogJournal(report.JournalEntry{Browser: "main", Tool: "open", URL: "data:text/html,legacy"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first.steps", "second.steps"} {
+		path := filepath.Join(root, name)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSaveTestWithoutSessionID$")
+		cmd.Env = append(os.Environ(), "OFFSTAGE_TEST_SAVE_PATH="+path)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, output)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "# bare-drive steps from the offstage Bare journal\nopen data:text/html," + name + "\n"
+		if string(data) != want {
+			t.Fatalf("%s: got %q, want %q", name, data, want)
+		}
 	}
 }
 

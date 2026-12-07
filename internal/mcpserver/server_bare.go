@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -443,6 +444,17 @@ func journalEntries(tool string, args map[string]any) []report.JournalEntry {
 	return []report.JournalEntry{e}
 }
 
+var fallbackJournalID = "mcp-stdio-" + rand.Text()
+
+// journalIdentity keeps calls from stdio processes without a session ID separate.
+func journalIdentity() (id, client string) {
+	id, client = audit.Session()
+	if id == "" {
+		id = fallbackJournalID
+	}
+	return id, client
+}
+
 // writeJournal finishes the journal lines with the result and writes them.
 // A write error never fails the tool call.
 func writeJournal(entries []report.JournalEntry, failed error, result *mcp.CallToolResult, d time.Duration) {
@@ -464,7 +476,7 @@ func writeJournal(entries []report.JournalEntry, failed error, result *mcp.CallT
 			status = failure
 		}
 	}
-	id, client := audit.Session()
+	id, client := journalIdentity()
 	journalMu.Lock()
 	defer journalMu.Unlock()
 	for _, e := range entries {
