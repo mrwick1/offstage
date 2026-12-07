@@ -30,16 +30,29 @@ type Pointer struct {
 // the buttons that are down.
 type logical struct {
 	wlPointer
-	box  image.Rectangle
-	down map[wl.Button]bool
+	box     image.Rectangle
+	down    map[wl.Button]bool
+	mirrors []image.Rectangle
+	at      image.Point
 }
 
 func (l *logical) Move(x, y int) error {
-	return l.MoveIn(x-l.box.Min.X, y-l.box.Min.Y, l.box.Dx(), l.box.Dy())
+	at := image.Pt(x, y)
+	if err := l.checkPoint(at); err != nil {
+		return err
+	}
+	if err := l.MoveIn(x-l.box.Min.X, y-l.box.Min.Y, l.box.Dx(), l.box.Dy()); err != nil {
+		return err
+	}
+	l.at = at
+	return nil
 }
 
 func (l *logical) PressButton(b wl.Button, pressed bool) error {
 	if pressed {
+		if err := l.checkPoint(l.at); err != nil {
+			return err
+		}
 		l.down[b] = true
 	}
 	err := l.wlPointer.PressButton(b, pressed)
@@ -47,6 +60,25 @@ func (l *logical) PressButton(b wl.Button, pressed bool) error {
 		delete(l.down, b)
 	}
 	return err
+}
+
+func (l *logical) Scroll(axis wl.Axis, steps int) error {
+	if err := l.checkPoint(l.at); err != nil {
+		return err
+	}
+	return l.wlPointer.Scroll(axis, steps)
+}
+
+func (l *logical) checkPoint(at image.Point) error {
+	// The virtual device clamps coordinates to the desktop extent.
+	at.X = min(max(at.X, l.box.Min.X), l.box.Max.X-1)
+	at.Y = min(max(at.Y, l.box.Min.Y), l.box.Max.Y-1)
+	for _, rect := range l.mirrors {
+		if at.In(rect) {
+			return mirrorInputError()
+		}
+	}
+	return nil
 }
 
 // layout is the bounding box of the enabled monitors in logical pixels.
@@ -74,13 +106,34 @@ func (p Pointer) prepare(addr string) (*logical, error) {
 		return nil, screen.Errf(screen.CodeHyprland, "", "%v", err)
 	}
 	if addr != "" {
-		w, err := p.C.Window(addr)
-		if err != nil {
+		if err := CheckAddress(addr); err != nil {
 			return nil, err
 		}
-		if !visible(w.Workspace.ID, mons) {
-			return nil, screen.Errf(screen.CodeWindowHidden, "switch with desktop_workspace first", "window %s is on workspace %d, which is not shown", addr, w.Workspace.ID)
+	}
+	windows, err := p.C.H.Clients()
+	if err != nil {
+		return nil, screen.Errf(screen.CodeHyprland, "", "%v", err)
+	}
+	var mirrors []image.Rectangle
+	found := addr == ""
+	for _, w := range windows {
+		shown := visible(w.Workspace.ID, mons)
+		if w.Address == addr {
+			found = true
+			if own(w) {
+				return nil, mirrorInputError()
+			}
+			if !shown {
+				return nil, screen.Errf(screen.CodeWindowHidden, "switch with desktop_workspace first", "window %s is on workspace %d, which is not shown", addr, w.Workspace.ID)
+			}
 		}
+		if own(w) && shown {
+			at := image.Pt(w.At[0], w.At[1])
+			mirrors = append(mirrors, image.Rectangle{Min: at, Max: at.Add(image.Pt(w.Size[0], w.Size[1]))})
+		}
+	}
+	if !found {
+		return nil, screen.Errf(screen.CodeAddress, "take the address from desktop_windows", "no window %s", addr)
 	}
 	box := layout(mons)
 	if box.Empty() {
@@ -90,7 +143,7 @@ func (p Pointer) prepare(addr string) (*logical, error) {
 	if in == nil {
 		in = p.C.CL
 	}
-	return &logical{wlPointer: in, box: box, down: map[wl.Button]bool{}}, nil
+	return &logical{wlPointer: in, box: box, down: map[wl.Button]bool{}, mirrors: mirrors}, nil
 }
 
 // Do reads cursorpos, checks that addr (when not empty) is visible, runs fn,
@@ -105,6 +158,7 @@ func (p Pointer) Do(addr string, fn func(in screen.PointerInput) error) (err err
 	if err != nil {
 		return screen.Errf(screen.CodeHyprland, "", "%v", err)
 	}
+	l.at = image.Pt(pos.X, pos.Y)
 	defer func() {
 		for b := range l.down {
 			_ = l.wlPointer.PressButton(b, false)

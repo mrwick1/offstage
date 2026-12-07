@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
 	"time"
 )
 
@@ -38,7 +39,14 @@ type Window struct {
 
 	// layout is what the last frame was laid out for; a change re-commits
 	// the backdrop and moves the image.
-	layout struct{ winW, winH, fitW, fitH int }
+	layout struct {
+		winW, winH, fitW, fitH int
+		origin                 image.Point
+	}
+	banner       uint32
+	bannerHeight int
+
+	frameSize image.Point
 
 	// Configured is the size the compositor gave the window, 0x0 until the
 	// first configure.
@@ -160,6 +168,7 @@ func (w *Window) Start() error {
 	// keeps the first configure from ever arriving.
 	w.viewport = w.newViewport(w.surface)
 	w.image = w.newSurface(nil)
+	w.ignorePointer(w.image)
 	w.imageSub = w.c.allocID()
 	w.c.register(w.imageSub, ifaceWlSubsurface, protoIfaces[ifaceWlSubsurface].Version, nil)
 	w.c.send(w.subcomp, reqWlSubcompositorGetSubsurface, w.imageSub, w.image, w.surface)
@@ -243,22 +252,13 @@ func (w *Window) SupportsShmFormat(format uint32) bool {
 // bufW x bufH is the buffer size; winW x winH is the window.
 func (w *Window) ShowFrame(buf uint32, bufW, bufH, winW, winH int, yInverted bool) error {
 	c := w.c
-	fitW, fitH := fit(bufW, bufH, winW, winH)
-	relaid := w.layout.winW != winW || w.layout.winH != winH || w.layout.fitW != fitW || w.layout.fitH != fitH
-	if relaid {
-		w.layout.winW, w.layout.winH, w.layout.fitW, w.layout.fitH = winW, winH, fitW, fitH
-		c.send(w.viewport, reqWpViewportSetDestination, int32(winW), int32(winH))
-		c.send(w.surface, reqWlSurfaceAttach, w.backdrop, int32(0), int32(0))
-		c.send(w.surface, reqWlSurfaceDamageBuffer, int32(0), int32(0), int32(1), int32(1))
-		c.send(w.xdg, reqXdgSurfaceSetWindowGeometry, int32(0), int32(0), int32(winW), int32(winH))
-		c.send(w.imageSub, reqWlSubsurfaceSetPosition, int32((winW-fitW)/2), int32((winH-fitH)/2))
-	}
+	w.frameSize = image.Pt(bufW, bufH)
+	relaid := w.layoutFrame(winW, winH)
 	transform := int32(0)
 	if yInverted {
 		transform = 6 // WL_OUTPUT_TRANSFORM_FLIPPED_180: a vertical flip
 	}
 	c.send(w.image, reqWlSurfaceSetBufferTransform, transform)
-	c.send(w.imageVp, reqWpViewportSetDestination, int32(fitW), int32(fitH))
 	c.send(w.image, reqWlSurfaceAttach, buf, int32(0), int32(0))
 	c.send(w.image, reqWlSurfaceDamageBuffer, int32(0), int32(0), int32(bufW), int32(bufH))
 	cb := c.allocID()
@@ -276,6 +276,89 @@ func (w *Window) ShowFrame(buf uint32, bufW, bufH, winW, winH int, yInverted boo
 		c.send(w.surface, reqWlSurfaceCommit)
 	}
 	return c.flush()
+}
+
+// Resize lays out the last image again without waiting for cage damage.
+func (w *Window) Resize(width, height int) {
+	if w.frameSize.X != 0 && w.layoutFrame(width, height) {
+		w.c.send(w.image, reqWlSurfaceCommit)
+		w.c.send(w.surface, reqWlSurfaceCommit)
+	}
+}
+
+func (w *Window) layoutFrame(winW, winH int) bool {
+	winH = max(winH, w.bannerHeight+1)
+	fitW, fitH := fit(w.frameSize.X, w.frameSize.Y, winW, winH-w.bannerHeight)
+	l := &w.layout
+	if l.winW == winW && l.winH == winH && l.fitW == fitW && l.fitH == fitH {
+		return false
+	}
+	l.winW, l.winH, l.fitW, l.fitH = winW, winH, fitW, fitH
+	l.origin = image.Pt((winW-fitW)/2, w.bannerHeight+(winH-w.bannerHeight-fitH)/2)
+	c := w.c
+	c.send(w.viewport, reqWpViewportSetDestination, int32(winW), int32(winH))
+	c.send(w.surface, reqWlSurfaceAttach, w.backdrop, int32(0), int32(0))
+	c.send(w.surface, reqWlSurfaceDamageBuffer, int32(0), int32(0), int32(1), int32(1))
+	c.send(w.xdg, reqXdgSurfaceSetWindowGeometry, int32(0), int32(0), int32(winW), int32(winH))
+	c.send(w.imageSub, reqWlSubsurfaceSetPosition, int32(l.origin.X), int32(l.origin.Y))
+	c.send(w.imageVp, reqWpViewportSetDestination, int32(fitW), int32(fitH))
+	return true
+}
+
+// ignorePointer makes the subsurface transparent to input. Pointer events
+// always use the backdrop's coordinates.
+func (w *Window) ignorePointer(surface uint32) {
+	c := w.c
+	region := c.allocID()
+	c.register(region, ifaceWlRegion, 1, nil)
+	c.send(w.comp, reqWlCompositorCreateRegion, region)
+	c.send(surface, reqWlSurfaceSetInputRegion, region)
+	c.destroyObject(region, reqWlRegionDestroy)
+}
+
+// ShowBanner commits a fixed-height status strip above the image.
+func (w *Window) ShowBanner(pixels []byte, width, height int) error {
+	c := w.c
+	if w.banner == 0 {
+		w.bannerHeight = height
+		w.banner = w.newSurface(nil)
+		w.ignorePointer(w.banner)
+		sub := c.allocID()
+		c.register(sub, ifaceWlSubsurface, 1, nil)
+		c.send(w.subcomp, reqWlSubcompositorGetSubsurface, sub, w.banner, w.surface)
+		c.send(sub, reqWlSubsurfaceSetDesync)
+	}
+	pool, err := NewShmPool(len(pixels))
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	mem, err := pool.Bytes()
+	if err != nil {
+		return err
+	}
+	copy(mem, pixels)
+	pl, err := c.ImportPool(pool)
+	if err != nil {
+		return err
+	}
+	var buf uint32
+	buf = c.CreateBuffer(pl, 0, width, height, width*4, shmFormatXRGB8888, func() {
+		if buf != 0 {
+			c.DestroyBuffer(buf)
+			buf = 0
+		}
+	})
+	c.DestroyPool(pl)
+	c.send(w.banner, reqWlSurfaceAttach, buf, int32(0), int32(0))
+	c.send(w.banner, reqWlSurfaceDamageBuffer, int32(0), int32(0), int32(width), int32(height))
+	c.send(w.banner, reqWlSurfaceCommit)
+	return c.flush()
+}
+
+// SetTitle exposes the current mirror state to the compositor.
+func (w *Window) SetTitle(title string) {
+	w.c.send(w.toplevel, reqXdgToplevelSetTitle, title)
 }
 
 // SetFullscreen asks the compositor to make the window fullscreen on the

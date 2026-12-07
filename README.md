@@ -189,10 +189,19 @@ refused as for `act`.
 
 A screen normally opens a mirror window on one of your spare workspaces, 6
 to 9 by default. Switch to it with your usual workspace binding to watch the
-agent live. Nothing you do there reaches the agent: the mirror shows the
-screen and relays nothing back, so clicking or typing in it does nothing.
-`offstage mirror <screen>` opens or closes that window at any time. Every
-tool has a command-line twin: `offstage create`, `launch`, `shot`, `click`,
+agent live. The mirror starts in **View only**. On Linux, focus the mirror
+and press **F8** to take control of its cage. Wait for **Control on**. Move,
+click, scroll and type in the focused mirror. Clipboard contents stay on
+their own side.
+
+Press **F8** again to return the same screen and apps to the agent. Leaving
+the mirror releases held keys and buttons and pauses local input. The agent
+stays paused until handback. Screenshots and snapshots still work. If the
+mirror exits during takeover, run `offstage mirror -recover <screen>` to
+return the screen after the controller exits. You can also destroy it.
+
+`offstage mirror <screen>` opens the window. Use `-close` when it is in
+view-only mode. Every tool has a command-line twin: `offstage create`, `launch`, `shot`, `click`,
 `type`, `destroy`, `mirror`, `list`, `config`, `doctor`, `snapshot`, `act`,
 `find`.
 

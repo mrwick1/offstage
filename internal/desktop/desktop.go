@@ -171,6 +171,16 @@ type key struct{ mods, key string }
 
 // send presses keys in a window and counts the keys sent when one fails.
 func (d Desktop) send(addr string, keys []key) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	w, err := (&Conn{H: d.H}).Window(addr)
+	if err != nil {
+		return fmt.Errorf("0 of %d keys sent: %w", len(keys), err)
+	}
+	if own(w) {
+		return mirrorInputError()
+	}
 	for i, k := range keys {
 		if err := d.H.Command(d.D.SendShortcutCmd(k.mods, k.key, addr)); err != nil {
 			return screen.Errf(screen.CodeHyprland, "", "%d of %d keys sent: %v", i, len(keys), err)
@@ -200,6 +210,10 @@ func (d Desktop) Windows() ([]hypr.Client, error) {
 // own reports whether c is offstage's own window: a mirror. An agent
 // screen's cage runs on the headless backend and has no window here.
 func own(c hypr.Client) bool { return c.Class == "offstage-mirror" }
+
+func mirrorInputError() error {
+	return screen.Errf(screen.CodeTakeover, "operate the mirror locally or target the cage screen directly", "desktop tools cannot send input into an offstage mirror")
+}
 
 // Focus gives keyboard focus to a window. This one moves the human's focus
 // on purpose.
