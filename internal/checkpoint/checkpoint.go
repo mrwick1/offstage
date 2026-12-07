@@ -15,9 +15,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/hexadecimil/offstage/internal/audit"
+	"github.com/hexadecimil/offstage/internal/lock"
 	"github.com/hexadecimil/offstage/internal/perceive"
 	"github.com/hexadecimil/offstage/internal/registry"
 	"github.com/hexadecimil/offstage/internal/screen"
@@ -136,6 +138,11 @@ func Save(c Checkpoint, data []byte, id session.Identity) (*Checkpoint, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	release, err := lock.File(filepath.Join(dir, ".lock"), 2*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	exists, err := checkOwner(c.Run, id)
 	if err != nil {
 		return nil, err
@@ -146,13 +153,34 @@ func Save(c Checkpoint, data []byte, id session.Identity) (*Checkpoint, error) {
 			return nil, err
 		}
 	}
-	c.Path = filepath.Join(dir, c.Name+".png")
-	if err := writeFile(c.Path, data); err != nil {
+	previous, err := loadRecord(dir, c.Name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	frame, err := os.CreateTemp(dir, c.Name+".*.png")
+	if err != nil {
+		return nil, err
+	}
+	path := frame.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			os.Remove(path)
+		}
+	}()
+	_, err = frame.Write(data)
+	if err := errors.Join(err, frame.Close()); err != nil {
+		return nil, err
+	}
+	c.Path = filepath.Base(path)
 	raw, _ := json.Marshal(c)
 	if err := writeFile(filepath.Join(dir, c.Name+".json"), raw); err != nil {
 		return nil, err
+	}
+	committed = true
+	c.Path = path
+	if previous != nil {
+		os.Remove(previous.Path)
 	}
 	return &c, nil
 }
@@ -182,6 +210,15 @@ func Load(run, name string, id session.Identity) (*Checkpoint, []byte, error) {
 	if err := ValidName("name", name); err != nil {
 		return nil, nil, err
 	}
+	dir := runDir(run)
+	release, err := lock.File(filepath.Join(dir, ".lock"), 2*time.Second)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, fmt.Errorf("run %s has no checkpoints", run)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
 	exists, err := checkOwner(run, id)
 	if err != nil {
 		return nil, nil, err
@@ -189,23 +226,33 @@ func Load(run, name string, id session.Identity) (*Checkpoint, []byte, error) {
 	if !exists {
 		return nil, nil, fmt.Errorf("run %s has no checkpoints", run)
 	}
-	raw, err := os.ReadFile(filepath.Join(runDir(run), name+".json"))
+	c, err := loadRecord(dir, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, fmt.Errorf("run %s has no checkpoint %s", run, name)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
+	data, err := os.ReadFile(c.Path)
+	return c, data, err
+}
+
+// The metadata rename commits the new frame. A failed write leaves the old
+// metadata and image in place. Load holds the run lock while reading both.
+func loadRecord(dir, name string) (*Checkpoint, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, name+".json"))
+	if err != nil {
+		return nil, err
+	}
 	var c Checkpoint
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return nil, nil, fmt.Errorf("checkpoint %s/%s: %w", run, name, err)
+		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(runDir(run), name+".png"))
-	if err != nil {
-		return nil, nil, err
+	if c.Path != filepath.Base(c.Path) || !strings.HasPrefix(c.Path, name+".") || !strings.HasSuffix(c.Path, ".png") {
+		return nil, fmt.Errorf("invalid frame filename in checkpoint %s", name)
 	}
-	c.Path = filepath.Join(runDir(run), name+".png")
-	return &c, data, nil
+	c.Path = filepath.Join(dir, c.Path)
+	return &c, nil
 }
 
 // Pair is two matching checkpoints of two runs.

@@ -1,9 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
-	"fmt"
-
 	"github.com/hexadecimil/offstage/internal/checkpoint"
 	"github.com/hexadecimil/offstage/internal/screen"
 	"github.com/hexadecimil/offstage/internal/session"
@@ -44,7 +41,7 @@ func runCheckpoint(e *Env) int {
 		if err != nil {
 			return e.fail(err)
 		}
-		return printJSON(e, c)
+		return e.printJSON(c)
 	case fs.Arg(0) == "compare" && fs.NArg() == 4:
 		p, err := checkpoint.LoadPair(fs.Arg(1), fs.Arg(2), fs.Arg(3), id)
 		if err != nil {
@@ -58,16 +55,7 @@ func runCheckpoint(e *Env) int {
 			}
 			out["diff"] = map[string]any{"ratio": d.Ratio, "bbox": map[string]int{"x": d.BBox.Min.X, "y": d.BBox.Min.Y, "w": d.BBox.Dx(), "h": d.BBox.Dy()}}
 		}
-		return printJSON(e, out)
+		return e.printJSON(out)
 	}
 	return e.errorf("%s", usage)
-}
-
-func printJSON(e *Env, v any) int {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return e.fail(err)
-	}
-	fmt.Fprintf(e.Stdout, "%s\n", b)
-	return ExitOK
 }

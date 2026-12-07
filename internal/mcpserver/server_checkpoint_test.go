@@ -227,8 +227,15 @@ func TestCheckpointBare(t *testing.T) {
 		}
 	}
 	cmp := mustCall(t, cs, "checkpoint_compare", map[string]any{"run_a": "r1", "run_b": "r2", "name": "home", "diff": true})
-	if images(cmp) != 2 || strings.Contains(text(cmp), `"ratio":0,`) {
+	if images(cmp) != 2 {
 		t.Fatalf("bare compare: %d %s", images(cmp), text(cmp))
+	}
+	var summary struct {
+		Diff struct{ Ratio float64 }
+	}
+	last := cmp.Content[len(cmp.Content)-1].(*mcp.TextContent)
+	if err := json.Unmarshal([]byte(last.Text), &summary); err != nil || summary.Diff.Ratio <= 0 {
+		t.Fatalf("wanted a nonzero change: %s (%v)", last.Text, err)
 	}
 	mustCall(t, cs, "browser_close", map[string]any{"session": "fx"})
 }
