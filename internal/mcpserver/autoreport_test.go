@@ -95,6 +95,7 @@ func TestAutoReportLimit(t *testing.T) {
 func TestAnInternalErrorIsQueuedAsAnAutomaticReport(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("OFFSTAGE_BETA_KEY", "")
+	optIn(t)
 	autoReports, autoEnabled = newAutoState(), true
 	defer func() { autoEnabled = false }()
 	goos = "linux" // test tools are registered on Linux only

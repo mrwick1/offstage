@@ -744,7 +744,8 @@ func QueueDir() string { return filepath.Join(filepath.Dir(audit.Path()), "repor
 // PreviewDir holds bundles built with --dry-run. Flush never reads it.
 func PreviewDir() string { return filepath.Join(filepath.Dir(audit.Path()), "report-previews") }
 
-// Save queues a bundle and returns its directory.
+// Save queues a bundle that the caller may send (diagnostics are on, or a
+// human confirmed it) and returns its directory.
 func Save(b *Bundle) (string, error) { return SaveTo(QueueDir(), b) }
 
 // SaveTo writes a bundle under root and returns its directory.
@@ -753,7 +754,12 @@ func SaveTo(root string, b *Bundle) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	// The zip goes first: a flush reads a bundle only after meta.json exists.
+	// The consent marker goes first: a bundle without it is a legacy bundle,
+	// and a flush never sends it. The zip goes next: a flush reads a bundle
+	// only after meta.json exists.
+	if err := os.WriteFile(filepath.Join(dir, approvedFile), nil, 0o600); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(filepath.Join(dir, "bundle.zip"), b.Zip, 0o600); err != nil {
 		return "", err
 	}
@@ -783,14 +789,15 @@ func claim(d string) bool {
 	return f.Close() == nil
 }
 
-// Flush sends the queued bundles, oldest first. It stops at the first
-// bundle that fails for a reason a retry can fix.
+// Flush sends the queued bundles that carry the consent marker, oldest
+// first. It leaves legacy bundles alone. It stops at the first bundle that
+// fails for a reason a retry can fix.
 func Flush(url, key string) ([]Result, error) {
 	dirs, _ := filepath.Glob(filepath.Join(QueueDir(), "*"))
 	sort.Strings(dirs)
 	var sent []Result
 	for _, d := range dirs {
-		if strings.HasSuffix(d, ".rejected") || strings.HasSuffix(d, lockSuffix) || !claim(d) {
+		if strings.HasSuffix(d, ".rejected") || strings.HasSuffix(d, lockSuffix) || !approved(d) || !claim(d) {
 			continue
 		}
 		lock := d + lockSuffix
@@ -816,37 +823,4 @@ func Flush(url, key string) ([]Result, error) {
 		_ = os.Remove(lock)
 	}
 	return sent, nil
-}
-
-// Deliver sends the queued bundles, then this one, and queues it when the
-// relay cannot take it now. The text says what happened.
-func Deliver(url string, b *Bundle) (string, error) {
-	key := Key()
-	if key == "" {
-		dir, err := Save(b)
-		if err != nil {
-			return "", err
-		}
-		return "", fmt.Errorf("no beta key, so the report waits in %s; run offstage report login, then offstage report flush", dir)
-	}
-	_, _ = Flush(url, key)
-	res, err := Send(url, key, b)
-	if err != nil {
-		if !Retry(err) {
-			return "", err
-		}
-		dir, serr := Save(b)
-		if serr != nil {
-			return "", fmt.Errorf("%v; and queueing failed: %v", err, serr)
-		}
-		return fmt.Sprintf("the relay did not take the report (%v); it waits in %s and goes with the next report", err, dir), nil
-	}
-	msg := "filed " + res.ID
-	if res.Duplicate {
-		msg = "known problem " + res.ID + ": this report was added to it"
-	}
-	if res.Warning != "" {
-		msg += " (" + res.Warning + ")"
-	}
-	return msg, nil
 }

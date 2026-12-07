@@ -37,9 +37,15 @@ type Guard struct {
 type Report struct {
 	URL         string // the beta relay
 	Confirm     bool   // report_issue shows the report and sends it only on a second call with confirmed
-	Screenshots bool   // a report carries a screenshot and the element tree of the agent screen
-	AgentRule   bool   // keep the beta reporting rule in the agents' instruction files
+	Diagnostics bool   // opt-in: offstage collects and queues reports by itself, and the beta rule and ping run
+	Images      bool   // a report carries screenshots and page or element snapshots
+	Logs        bool   // a report carries the network and console logs of a Bare page
+	AgentRule   bool   // with Diagnostics: keep the beta reporting rule in the agents' instruction files
 }
+
+// RuleOn reports whether the beta reporting rule belongs in the agents'
+// instruction files. It needs the diagnostics opt-in.
+func (r Report) RuleOn() bool { return r.Diagnostics && r.AgentRule }
 
 // Update is the [update] table.
 type Update struct {
@@ -152,7 +158,7 @@ func Default() Config {
 			Keywords: []string{"delete", "remove", "erase", "format", "uninstall", "close all", "quit", "shut down"},
 			Combos:   []string{"Ctrl+W", "Ctrl+Q", "Alt+F4"},
 		},
-		Report: Report{URL: "https://beta.mrwick.dev", Screenshots: true, AgentRule: true},
+		Report: Report{URL: "https://beta.mrwick.dev", AgentRule: true},
 		Update: Update{Auto: true},
 		Tools:  "core",
 	}
@@ -282,7 +288,10 @@ type file struct {
 	Report struct {
 		URL         *string `toml:"url"`
 		Confirm     *bool   `toml:"confirm"`
-		Screenshots *bool   `toml:"screenshots"`
+		Screenshots *bool   `toml:"screenshots"` // old key: parsed, never used; images replaces it
+		Diagnostics *bool   `toml:"diagnostics"`
+		Images      *bool   `toml:"images"`
+		Logs        *bool   `toml:"logs"`
 		AgentRule   *bool   `toml:"agent_rule"`
 	} `toml:"report"`
 	Update struct {
@@ -401,8 +410,14 @@ func Apply(cfg *Config, text string) error {
 	if f.Report.Confirm != nil {
 		cfg.Report.Confirm = *f.Report.Confirm
 	}
-	if f.Report.Screenshots != nil {
-		cfg.Report.Screenshots = *f.Report.Screenshots
+	if f.Report.Diagnostics != nil {
+		cfg.Report.Diagnostics = *f.Report.Diagnostics
+	}
+	if f.Report.Images != nil {
+		cfg.Report.Images = *f.Report.Images
+	}
+	if f.Report.Logs != nil {
+		cfg.Report.Logs = *f.Report.Logs
 	}
 	if f.Report.AgentRule != nil {
 		cfg.Report.AgentRule = *f.Report.AgentRule

@@ -71,6 +71,7 @@ func reportServer(t *testing.T, f *reportFakeBare) *Server {
 	t.Cleanup(func() { _ = cs.Close() })
 	cfg := config.Default()
 	cfg.Report.Confirm = false
+	cfg.Report.Diagnostics, cfg.Report.Images, cfg.Report.Logs = true, true, true
 	s := newServer(cfg)
 	s.bare = map[string]*mcp.ClientSession{"": cs}
 	s.bareSessionHints = map[string]string{"": "one"}

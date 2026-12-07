@@ -19,12 +19,15 @@ if [ "${1:-}" = session-start ] && [ -z "${OFFSTAGE_NO_UPDATE_CHECK:-}" ]; then
   ver() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -1; }
   have=$(ver < "$root/.claude-plugin/plugin.json")
   if due daily-check 86400; then
-    # Beta testers tell the relay once a day that they use offstage: the
-    # version and the platform, nothing else.
+    # Beta testers who set report.diagnostics = true tell the relay once a
+    # day that they use offstage: the version and the platform, nothing
+    # else. A beta key alone is not consent.
     cfg=${XDG_CONFIG_HOME:-}
     [ -z "$cfg" ] && [ -n "${APPDATA:-}" ] && cfg=$(cygpath -u "$APPDATA" 2>/dev/null)
     key=${OFFSTAGE_BETA_KEY:-$(cat "${cfg:-$HOME/.config}/offstage/beta-key" 2>/dev/null)}
-    if [ -n "$key" ] && [ -n "$have" ]; then
+    optin=$(awk '/^[ \t]*\[/ { t = ($0 ~ /^[ \t]*\[report\]/) } t && /^[ \t]*diagnostics[ \t]*=[ \t]*true([ \t#]|$)/ { f = 1 } END { print f + 0 }' \
+      "${cfg:-$HOME/.config}/offstage/config.toml" 2>/dev/null)
+    if [ "$optin" = 1 ] && [ -n "$key" ] && [ -n "$have" ]; then
       case $(uname -s) in MINGW* | MSYS* | CYGWIN*) os=windows ;; *) os=linux ;; esac
       (printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -m 5 -o /dev/null -H @- \
         -H 'Content-Type: application/json' -d "{\"version\":\"$have\",\"platform\":\"$os\"}" \

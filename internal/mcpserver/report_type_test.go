@@ -49,6 +49,7 @@ func TestReportIssueQueuesWithoutWaitingForTheRelay(t *testing.T) {
 	s := &Server{}
 	s.cfg = config.Fallback()
 	s.cfg.Report.URL = relay.URL
+	s.cfg.Report.Diagnostics = true
 	start := time.Now()
 	res, err := s.reportIssue(reportIn{Title: "slow relay", Type: "doubt"})
 	if err != nil {

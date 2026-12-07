@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/hexadecimil/offstage/internal/audit"
+	"github.com/hexadecimil/offstage/internal/config"
 	"github.com/hexadecimil/offstage/internal/desktop"
 	"github.com/hexadecimil/offstage/internal/perceive"
 	"github.com/hexadecimil/offstage/internal/report"
@@ -111,10 +112,15 @@ func (a *autoState) decide(e audit.Entry, msg string) *reportIn {
 
 // autoReport files the report that call e asks for, in the background.
 // With a server, it takes the server lock, so the report carries a
-// screenshot and the element tree of the screen. A human who asked to
-// confirm each report gets no automatic report.
+// screenshot and the element tree of the screen when report.images is on.
+// Automatic reports are opt-in (report.diagnostics). A human who asked to
+// confirm each report gets none either.
 func autoReport(e audit.Entry, msg string, servers []*Server) {
-	if !autoEnabled || len(servers) > 0 && servers[0].cfg.Report.Confirm {
+	rc := config.Fallback().Report
+	if len(servers) > 0 {
+		rc = servers[0].cfg.Report
+	}
+	if !autoEnabled || !rc.Diagnostics || rc.Confirm {
 		return
 	}
 	in := autoReports.decide(e, msg)

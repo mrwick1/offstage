@@ -21,9 +21,10 @@ type reportIn struct {
 	Area      string `json:"area,omitempty" jsonschema:"crash, isolation-leak (a tool touched the human's desktop, cursor or focus), install, desktop or bare (a problem with the bare browser server, bare-mcp)"`
 	Type      string `json:"type,omitempty" jsonschema:"bug (default), doubt, suggestion or feedback"`
 	Confirmed bool   `json:"confirmed,omitempty" jsonschema:"true only after the human saw the preview and agreed to send it"`
+	PreviewID string `json:"preview_id,omitempty" jsonschema:"with confirmed:true: the preview_id of the preview the human agreed to; that saved report is sent as it is"`
 }
 
-const reportDesc = "Report a problem with offstage itself (area bare: the bare browser server), never the app under test. type bug (default): an error your arguments did not cause, a success that did not happen, a touch on the human's desktop, cursor or focus, or a crash. doubt: unsure how to use offstage. suggestion: a tool or option that would help. feedback: once after a task that used offstage heavily; expected and actual may be empty for these three. One report per distinct item. It carries the screen's tool calls, logs, element tree and screenshot, plus the live Bare session's page data, private data removed. A preview reply: show the human, then call again with confirmed:true after they agree."
+const reportDesc = "Report a problem with offstage itself (area bare: the bare browser server), never the app under test. type bug (default): an error your arguments did not cause, a success that did not happen, a touch on the human's desktop, cursor or focus, or a crash. doubt: unsure how to use offstage. suggestion: a tool or option that would help. feedback: once after a task that used offstage heavily; expected and actual may be empty for these three. One report per distinct item. It carries the screen's tool calls, logs, element tree and screenshot, plus the live Bare session's page data, private data removed. A preview reply: show the human, then call again with that preview_id and confirmed:true after they agree."
 
 func (s *Server) registerReport(srv *mcp.Server) {
 	tool(s, srv, "report_issue", reportDesc, s.reportIssue)
@@ -37,6 +38,9 @@ func (s *Server) reportIssue(in reportIn) (*mcp.CallToolResult, error) {
 func (s *Server) fileReport(in reportIn, queue string) (*mcp.CallToolResult, error) {
 	if desktop.IsDesktop(in.Screen) {
 		return nil, screen.Errf(screen.CodeUnsupported, "name the agent screen, or leave screen empty", "a report never reads the human's desktop")
+	}
+	if s.needsConfirm() && in.Confirmed && in.PreviewID != "" {
+		return s.confirmReport(in.PreviewID)
 	}
 	req := report.Request{Title: in.Title, Expected: in.Expected, Actual: in.Actual, Area: in.Area, Type: in.Type, Extra: map[string][]byte{}}
 	var recKey string
@@ -54,7 +58,7 @@ func (s *Server) fileReport(in reportIn, queue string) (*mcp.CallToolResult, err
 	var notes []string
 	if in.Screen != "" && resolveErr != nil && bareSession != "" {
 		notes = append(notes, "screen "+in.Screen+" is not a cage screen; used Bare session "+bareSession)
-	} else if req.Screen != "" && s.cfg.Report.Screenshots {
+	} else if req.Screen != "" && s.cfg.Report.Images {
 		if res, err := s.snapshot(snapIn{Screen: req.Screen, Mode: "full"}); err == nil {
 			req.Extra["snapshot.txt"] = []byte(resultText(res))
 		} else {
@@ -72,7 +76,7 @@ func (s *Server) fileReport(in reportIn, queue string) (*mcp.CallToolResult, err
 		}
 	}
 	if bareSession != "" {
-		files, bnotes := s.bareExtra(bareKey, bareSession, s.cfg.Report.Screenshots)
+		files, bnotes := s.bareExtra(bareKey, bareSession, s.cfg.Report)
 		for n, d := range files {
 			req.Extra[n] = d
 		}
@@ -85,24 +89,45 @@ func (s *Server) fileReport(in reportIn, queue string) (*mcp.CallToolResult, err
 	if err != nil {
 		return nil, screen.Errf(screen.CodeUnsupported, "", "%v", err)
 	}
-	if s.cfg.Report.Confirm && !in.Confirmed {
+	if s.needsConfirm() {
+		p, err := report.SavePreview(b)
+		if err != nil {
+			return nil, screen.Errf(screen.CodeUnsupported, "", "save the preview: %v", err)
+		}
 		return textResult(map[string]any{
-			"preview": fmt.Sprintf("Title: %s\nPlatform: %s\nVersion: %s\n\n%s", b.Meta.Title, b.Meta.Platform, b.Meta.Version, b.Meta.Body),
-			"files":   b.Files,
-			"bytes":   len(b.Zip),
-			"next":    "Show the preview and the file list to the human. Send it with the same arguments and confirmed:true only after they agree. Private data (home paths, user and host names, tokens, URL queries, emails, typed text) is already removed.",
+			"preview":    fmt.Sprintf("Title: %s\nPlatform: %s\nVersion: %s\n\n%s", b.Meta.Title, b.Meta.Platform, b.Meta.Version, b.Meta.Body),
+			"preview_id": p.ID,
+			"files":      b.Files,
+			"bytes":      len(b.Zip),
+			"next":       "Show the preview and the file list to the human. Nothing is sent. After they agree, call report_issue with preview_id and confirmed:true; that saved report is sent as it is. Private data (home paths, user and host names, tokens, URL queries, emails, typed text) is already removed.",
 		}), nil
 	}
 	if _, err := report.SaveTo(queue, b); err != nil {
 		return nil, screen.Errf(screen.CodeUnsupported, "", "queue the report: %v", err)
 	}
 	report.ClearCrashes(b.Crashes)
+	return queuedResult(), nil
+}
+
+// needsConfirm: a report is sent only after a human confirmed a preview,
+// unless the human opted in to diagnostics and did not ask to confirm.
+func (s *Server) needsConfirm() bool { return s.cfg.Report.Confirm || !s.cfg.Report.Diagnostics }
+
+// confirmReport queues the saved preview that the human agreed to.
+func (s *Server) confirmReport(id string) (*mcp.CallToolResult, error) {
+	if _, err := report.Adopt(id); err != nil {
+		return nil, screen.Errf(screen.CodeUnsupported, "ask for a new preview", "%v", err)
+	}
+	return queuedResult(), nil
+}
+
+func queuedResult() *mcp.CallToolResult {
 	wakeReports()
 	msg := "queued; it is sent in the background. Continue your task."
 	if report.Key() == "" {
 		msg = "queued; it is sent when the human runs offstage report login. Continue your task."
 	}
-	return textResult(map[string]string{"result": msg}), nil
+	return textResult(map[string]string{"result": msg})
 }
 
 func resultText(res *mcp.CallToolResult) string {
