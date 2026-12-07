@@ -304,7 +304,7 @@ function Register-Agents {
   }
   if ((Wanted 'codex') -and (Have 'codex')) {
     $found = $true
-    if (Select-String -Path (Join-Path $HOME '.codex\config.toml') -Pattern '^\[mcp_servers\.offstage\]' -Quiet -ErrorAction SilentlyContinue) { Say 'codex: already registered' }
+    if (Try-Run codex mcp get offstage) { Say 'codex: already registered' }
     elseif (Try-Run codex mcp add offstage -- $Exe mcp) { Say 'codex: MCP server registered' }
     else { Warn "codex: run  codex mcp add offstage -- $Exe mcp" }
   }
