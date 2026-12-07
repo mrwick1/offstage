@@ -15,18 +15,22 @@ import (
 	"github.com/hexadecimil/offstage/internal/wl"
 )
 
-// openScreen resolves a screen (empty name = the session's only one) and
-// opens its Wayland connection.
-func openScreen(name string) (*registry.Screen, *wl.Client, error) {
+// resolveScreen resolves a screen (empty name = the session's only one).
+func resolveScreen(name string) (*registry.Screen, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	c, err := screen.Connect(cfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	rec, err := screen.Resolve(c, name, session.Current())
+	return screen.Resolve(c, name, session.Current())
+}
+
+// openScreen resolves a screen and opens its Wayland connection.
+func openScreen(name string) (*registry.Screen, *wl.Client, error) {
+	rec, err := resolveScreen(name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -35,6 +39,26 @@ func openScreen(name string) (*registry.Screen, *wl.Client, error) {
 		return nil, nil, err
 	}
 	return rec, cl, nil
+}
+
+// openForInput is openScreen for a command that changes the screen: it
+// refuses while the human has the screen, before it connects, and holds the
+// gate until release.
+func openForInput(name string) (*registry.Screen, *wl.Client, func(), error) {
+	rec, err := resolveScreen(name)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	release, err := screen.Gate(rec.Name)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cl, err := screen.Open(rec)
+	if err != nil {
+		release()
+		return nil, nil, nil, err
+	}
+	return rec, cl, release, nil
 }
 
 func atoi(e *Env, what, s string) (int, bool) {
@@ -115,10 +139,11 @@ func runClick(e *Env) int {
 	if *mods != "" {
 		modifiers = strings.Split(*mods, ",")
 	}
-	_, cl, err := openScreen(fs.Arg(0))
+	_, cl, release, err := openForInput(fs.Arg(0))
 	if err != nil {
 		return e.fail(err)
 	}
+	defer release()
 	if err := screen.Click(cl, x, y, b, *count, modifiers); err != nil {
 		return e.fail(err)
 	}
@@ -141,10 +166,11 @@ func runMove(e *Env) int {
 	if !ok {
 		return ExitUsage
 	}
-	_, cl, err := openScreen(fs.Arg(0))
+	_, cl, release, err := openForInput(fs.Arg(0))
 	if err != nil {
 		return e.fail(err)
 	}
+	defer release()
 	if err := cl.Move(x, y); err != nil {
 		return e.fail(err)
 	}
@@ -168,10 +194,11 @@ func runScroll(e *Env) int {
 	if !ok {
 		return ExitUsage
 	}
-	_, cl, err := openScreen(fs.Arg(0))
+	_, cl, release, err := openForInput(fs.Arg(0))
 	if err != nil {
 		return e.fail(err)
 	}
+	defer release()
 	if err := screen.ScrollAt(cl, x, y, fs.Arg(3), *amount); err != nil {
 		return e.fail(err)
 	}
@@ -195,10 +222,11 @@ func runDrag(e *Env) int {
 		}
 		v[i] = n
 	}
-	_, cl, err := openScreen(fs.Arg(0))
+	_, cl, release, err := openForInput(fs.Arg(0))
 	if err != nil {
 		return e.fail(err)
 	}
+	defer release()
 	if err := screen.Drag(cl, v[0], v[1], v[2], v[3], *duration); err != nil {
 		return e.fail(err)
 	}
@@ -213,10 +241,11 @@ func runType(e *Env) int {
 	if fs.NArg() != 2 {
 		return e.errorf("usage: offstage type <screen> <text>")
 	}
-	_, cl, err := openScreen(fs.Arg(0))
+	_, cl, release, err := openForInput(fs.Arg(0))
 	if err != nil {
 		return e.fail(err)
 	}
+	defer release()
 	if err := cl.Type(fs.Arg(1)); err != nil {
 		return e.fail(err)
 	}
@@ -231,10 +260,11 @@ func runKey(e *Env) int {
 	if fs.NArg() < 2 {
 		return e.errorf("usage: offstage key <screen> <combo> [<combo>...]   (e.g. ctrl+l Return)")
 	}
-	_, cl, err := openScreen(fs.Arg(0))
+	_, cl, release, err := openForInput(fs.Arg(0))
 	if err != nil {
 		return e.fail(err)
 	}
+	defer release()
 	if err := screen.Keys(cl, fs.Args()[1:]); err != nil {
 		return e.fail(err)
 	}
@@ -296,10 +326,11 @@ func runClose(e *Env) int {
 	if !ok {
 		return ExitUsage
 	}
-	_, cl, err := openScreen(fs.Arg(0))
+	_, cl, release, err := openForInput(fs.Arg(0))
 	if err != nil {
 		return e.fail(err)
 	}
+	defer release()
 	if _, err := screen.CloseWindow(cl, uint32(id)); err != nil {
 		return e.fail(err)
 	}

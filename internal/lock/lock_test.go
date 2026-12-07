@@ -77,3 +77,32 @@ func TestFileExcludesAndTimesOut(t *testing.T) {
 	}
 	rel2()
 }
+
+func TestFileSharedCoexistsAndExcludesExclusive(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	path := t.TempDir() + "/gate"
+	r1, err := FileShared(path, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := FileShared(path, time.Second)
+	if err != nil {
+		t.Fatalf("second shared holder: %v", err)
+	}
+	if _, err := File(path, 100*time.Millisecond); err != ErrBusy {
+		t.Fatalf("exclusive with shared holders = %v, want ErrBusy", err)
+	}
+	r1()
+	if _, err := File(path, 100*time.Millisecond); err != ErrBusy {
+		t.Fatalf("exclusive with one holder left = %v, want ErrBusy", err)
+	}
+	r2()
+	rx, err := File(path, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FileShared(path, 100*time.Millisecond); err != ErrBusy {
+		t.Fatalf("shared under exclusive = %v, want ErrBusy", err)
+	}
+	rx()
+}

@@ -504,6 +504,14 @@ func tool[In any](s *Server, srv *mcp.Server, name, desc string, h handler[In]) 
 	add(srv, name, desc, func(in In) (*mcp.CallToolResult, []audit.Option, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if nativeMutators[name] {
+			// Held for the whole call, a batch included: a takeover waits for it.
+			release, err := s.gateScreen(in)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer release()
+		}
 		var opts []audit.Option
 		if t := s.targets(name, in); t != nil {
 			opts = append(opts, audit.WithTarget(t))

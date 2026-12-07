@@ -249,6 +249,15 @@ func (s *Server) callBare(ctx context.Context, name string, args map[string]any,
 	if sessionName == "" {
 		sessionName = "main"
 	}
+	if scr, _ := args["screen"].(string); scr != "" && screen.ValidateName(scr) == nil && bareMutates(name) {
+		// Before the client is found, so that a paused screen costs no start of
+		// the engine. Held until the call ends: a takeover waits for it.
+		release, err := screen.Gate(scr)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	s.mu.Lock()
 	b, key, err := s.bareClient(ctx, args, hasWindow)
 	var life *bareLife
