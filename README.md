@@ -127,6 +127,14 @@ curl -fsSL https://raw.githubusercontent.com/mrwick1/offstage/v0.11.3/install.sh
 offstage doctor
 ```
 
+**Fedora 45 (x86-64)**
+
+Use the terminal installer. It installs Offstage's dependencies through
+DNF. Install Hyprland separately and start a Hyprland session for desktop
+features. The Fedora 45 VM used the Fedora Cage package and
+[Hyprland 0.57.2 from COPR](https://github.com/AshBuk/Hyprland-Fedora)
+with SELinux enforcing.
+
 **From source** (Go ≥ 1.27)
 
 ```

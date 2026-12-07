@@ -118,10 +118,19 @@ apt_name() {
   esac
 }
 
+dnf_name() {
+  case $1 in
+    ffmpeg) echo ffmpeg-free ;;
+    tesseract-data-eng) echo tesseract-langpack-eng ;;
+    *) echo "$1" ;;
+  esac
+}
+
 pm_install() {
   if have pacman; then echo "pacman -S --needed --noconfirm"
   elif have zypper; then echo "zypper --non-interactive install --no-recommends"
   elif have apt-get; then echo "apt-get install -y --no-install-recommends"
+  elif have dnf; then echo "dnf -y --setopt=install_weak_deps=False install"
   else return 1; fi
 }
 
@@ -130,12 +139,13 @@ install_packages() {
   local pm
   mapfile -t missing < <(missing_packages)
   if [ -z "${missing[0]:-}" ]; then say "packages already installed"; return; fi
-  pm=$(pm_install) || die "no pacman, zypper, or apt-get: install ${missing[*]} with your package manager, then rerun"
+  pm=$(pm_install) || die "no pacman, zypper, apt-get, or dnf: install ${missing[*]} with your package manager, then rerun"
   local i
   for i in "${!missing[@]}"; do
     case ${pm%% *} in
       zypper) missing[i]=$(zypper_name "${missing[i]}") ;;
       apt-get) missing[i]=$(apt_name "${missing[i]}") ;;
+      dnf) missing[i]=$(dnf_name "${missing[i]}") ;;
     esac
   done
   say "installing ${missing[*]} (sudo will ask for your password)"

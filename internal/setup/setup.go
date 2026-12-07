@@ -71,6 +71,11 @@ var aptNames = map[string]string{
 	"tesseract-data-eng": "tesseract-ocr-eng",
 }
 
+var dnfNames = map[string]string{
+	"ffmpeg":             "ffmpeg-free",
+	"tesseract-data-eng": "tesseract-langpack-eng",
+}
+
 // Report says what Run found and did.
 type Report struct {
 	Missing   []string `json:"missing"`   // before running
@@ -116,8 +121,10 @@ func InstallArgv(lookPath func(string) (string, error), pkgs []string) ([]string
 		argv, names = []string{"zypper", "--non-interactive", "install", "--no-recommends"}, zypperNames
 	} else if _, err := lookPath("apt-get"); err == nil {
 		argv, names = []string{"apt-get", "install", "-y", "--no-install-recommends"}, aptNames
+	} else if _, err := lookPath("dnf"); err == nil {
+		argv, names = []string{"dnf", "-y", "--setopt=install_weak_deps=False", "install"}, dnfNames
 	} else {
-		return nil, errors.New("no known package manager (pacman, zypper, or apt-get): install " + strings.Join(pkgs, " and ") + " by hand")
+		return nil, errors.New("no known package manager (pacman, zypper, apt-get, or dnf): install " + strings.Join(pkgs, " and ") + " by hand")
 	}
 	for _, p := range pkgs {
 		if name, ok := names[p]; ok {
