@@ -100,24 +100,23 @@ make build && install -Dm755 offstage ~/.local/bin/offstage
 offstage setup && offstage config && offstage doctor
 ```
 
-## Windows
+## Windows preview
 
 Windows runs the bundled Bare browser headlessly by default. You can opt in to
 headed Chrome on a private Windows desktop if Chrome is installed. Desktop
 tools and recording are unavailable on Windows.
 
-Install from PowerShell. It needs no admin rights and changes no system
-setting:
+Install the Windows beta from PowerShell. It needs no admin rights.
 
 ```
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1)))
 ```
 
-The script puts `offstage.exe` in `%LOCALAPPDATA%\offstage\bin`, writes the
-configuration to `%APPDATA%\offstage` and registers the MCP server with Claude
-Code and Codex. Options go after the script block, for example `-Agents none`,
-`-BinaryOnly` or `-Uninstall`. `OFFSTAGE_VERSION=v0.9.0` pins a release. The
-Claude Code plugin also works: its launcher runs the same script.
+The script verifies the four Windows executables against `release.tsv` before
+it installs them in `%LOCALAPPDATA%\offstage\bin`. It writes the configuration
+to `%APPDATA%\offstage` and registers the MCP server with Claude Code and Codex.
+Set `$env:OFFSTAGE_VERSION` to install a specific tag. Older prereleases without
+a manifest require a pin. The Claude Code plugin launcher uses the same script.
 
 - **Tools**: the `browser_*` tools and `report_issue`, plus the native app
   tools below.

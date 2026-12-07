@@ -26,23 +26,24 @@ this.
 
 ## Install (beta build)
 
-The Bare browser migration is unreleased. The commands below still pin the
-previous beta. Use the migration release version after it is published.
-
-The beta is a pre-release. The installer skips pre-releases unless you pin the
-version. Set `OFFSTAGE_VERSION`. Run this in PowerShell:
+The Windows installer selects the beta channel. Set `OFFSTAGE_VERSION` to
+install an exact release. Older prereleases such as `v0.11.0-beta.22` require
+a pin because they predate `release.tsv`.
 
 ```
 $env:OFFSTAGE_VERSION = 'v0.11.0-beta.22'
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/beta/install.ps1))) -Agents none
+$env:OFFSTAGE_BARE_VERSION = 'v0.1.33'
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1))) -Agents none
 ```
 
-The installer puts `offstage.exe` in `%LOCALAPPDATA%\offstage\bin`. It checks
-the download against the published SHA256SUMS. It writes the configuration with
-the defaults. `-Agents none` keeps it from registering offstage with Claude
-Code: the plugin below does that, and two registrations would give the agent
-two offstage servers. To use offstage with Codex as well, name it, for example
-`-Agents codex`.
+The installer puts the four executables in `%LOCALAPPDATA%\offstage\bin`.
+The manifest supplies the Bare version and the checksum of each executable.
+The installer checks every file before replacing the installed files. For an
+older pinned prerelease with no manifest, it uses the published SHA256SUMS.
+It keeps existing configuration and browser profiles.
+
+`-Agents none` leaves registration to the Claude Code plugin. To register
+Offstage with Codex as well, use `-Agents codex`.
 
 The installer does not put `offstage.exe` on your PATH. The commands in this
 guide need it there. Run this once in PowerShell, then open a new terminal:
@@ -73,7 +74,8 @@ Then, in Claude Code:
 ```
 
 The plugin pins the beta build. Its launcher (`bin\offstage-mcp.cmd`) runs
-`install.ps1 -BinaryOnly` when the installed binary is not the pinned version.
+`install.ps1 -BinaryOnly` to verify or repair the pinned payload. Managed
+releases update through the installer as a unit.
 
 Turn on auto-update once, so that new betas arrive by themselves. In Claude
 Code, run `/plugin`, open the **Marketplaces** tab, select `offstage-mrwick1`
@@ -286,7 +288,7 @@ Report a Bare problem with `report_issue`, area `bare`.
 Run the installer again with `-Uninstall`:
 
 ```
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/beta/install.ps1))) -Uninstall
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1))) -Uninstall
 ```
 
 It removes the offstage registration from Claude Code and Codex, the binary and
