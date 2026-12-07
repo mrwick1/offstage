@@ -627,6 +627,7 @@ func (s *Server) register(srv *mcp.Server) {
 	s.registerConditions(srv)
 	s.registerScreenConditions(srv)
 	s.registerTimeline(srv)
+	s.registerCheckpoint(srv)
 }
 
 // --- handlers ---------------------------------------------------------------
