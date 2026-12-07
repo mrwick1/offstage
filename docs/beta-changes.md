@@ -6,6 +6,16 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.3-beta.1
+
+- The Windows installer verifies the Offstage and Bare payloads from the
+  release manifest. It registers Codex on a clean profile and keeps the
+  selected release channel.
+- Windows waits for a packaged app to attach its content before it claims
+  the window. Retest Calculator and Notepad on a `windows-apps` screen.
+- Ubuntu 26.04 LTS and Debian 13 now use the verified Cage payload for
+  their distribution. Retest a visible browser window with Hyprland.
+
 ## v0.11.0-beta.22 (2026-12-04)
 
 - Fix (Linux, OFS-81): `steps` no longer fails with "no element matches"
