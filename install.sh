@@ -217,7 +217,9 @@ install_payload() (
   [ ! -d "$BIN_DIR/offstage" ] || die "$BIN_DIR/offstage is a directory"
   previous=$(readlink "$release_dir/current" 2>/dev/null || true)
   if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ] &&
-    cmp -s "$manifest" "$release_dir/current/release.tsv" && payload_ok "$release_dir/current" "$a"; then
+    [ -f "$release_dir/current/release.tsv" ] &&
+    [[ $(<"$manifest") == $(<"$release_dir/current/release.tsv") ]] &&
+    payload_ok "$release_dir/current" "$a"; then
     clear_hold "$release_dir"
     say "offstage $tag and Bare $bare already installed"
     return
