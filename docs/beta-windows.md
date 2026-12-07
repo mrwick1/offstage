@@ -1,7 +1,6 @@
 # offstage beta guide: Windows
 
-This guide is for the Windows tester of the closed offstage beta. Thank you
-for testing. Please read it once before you install.
+This guide is for the public Windows beta.
 
 On Windows, the bundled Bare browser runs headlessly. It opens no desktop window. Native apps run on a `windows-apps` screen (see Known limits).
 Headed Chrome is available as an opt-in mode. It runs on a private Windows
@@ -14,7 +13,7 @@ real Windows hardware. Anything about GPU or hardware behavior is not verified.
 
 - Windows 11, x64.
 - An agent that speaks MCP. Claude Code is the main target.
-- A beta key from Arjun (see "Beta key").
+- A beta key is optional. It lets you send diagnostic reports to the beta relay.
 
 You need no admin rights. The installer changes no system setting. It installs
 Bare and its driver. Chrome is not required. Recording is unavailable.
@@ -35,9 +34,7 @@ Set `OFFSTAGE_VERSION` to install an exact release. Older prereleases such
 as `v0.11.0-beta.22` require a pin because they predate `release.tsv`.
 
 ```
-$env:OFFSTAGE_VERSION = 'v0.11.0-beta.22'
-$env:OFFSTAGE_BARE_VERSION = 'v0.1.33'
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1))) -Agents none
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mrwick1/offstage/main/install.ps1))) -Channel beta -Agents none
 ```
 
 The installer puts the four executables in `%LOCALAPPDATA%\offstage\bin`.
@@ -307,4 +304,4 @@ the state of offstage. It also removes bare, if the installer put it there. Chro
 - Native apps (`windows-apps` screens) run on the human's desktop, behind the human's windows. A launch can show the window and take the focus for a moment. Only UI Automation actions work: no pointer, `key` or `hover`.
 - Bare uses its own engine. Check compatibility with the target app.
 - For Bare diagnostics, use browser console, network and diagnosis tools.
-- The Bare migration has not been tested on Windows hardware or in the VM.
+- Bare passed the Windows 11 VM browser test. Physical Windows verification is pending.
