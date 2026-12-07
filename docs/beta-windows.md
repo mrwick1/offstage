@@ -26,9 +26,13 @@ this.
 
 ## Install (beta build)
 
-The Windows installer selects the beta channel. Set `OFFSTAGE_VERSION` to
-install an exact release. Older prereleases such as `v0.11.0-beta.22` require
-a pin because they predate `release.tsv`.
+The Windows installer starts new installs on the beta channel. Use
+`-Channel stable` to select the latest stable release tag. Windows is still
+in beta on both channels. Once a release is installed, the installer keeps
+its channel unless you specify a different channel or pin a release.
+
+Set `OFFSTAGE_VERSION` to install an exact release. Older prereleases such
+as `v0.11.0-beta.22` require a pin because they predate `release.tsv`.
 
 ```
 $env:OFFSTAGE_VERSION = 'v0.11.0-beta.22'
@@ -75,14 +79,16 @@ Then, in Claude Code:
 
 The plugin pins the beta build. Its launcher (`bin\offstage-mcp.cmd`) runs
 `install.ps1 -BinaryOnly` to verify or repair the pinned payload. Managed
-releases update through the installer as a unit.
+releases update through the installer as a unit. If you selected a stable
+release, the launcher verifies or repairs that exact release.
 
 Turn on auto-update once, so that new betas arrive by themselves. In Claude
 Code, run `/plugin`, open the **Marketplaces** tab, select `offstage-mrwick1`
 and select **Enable auto-update**. Claude Code then checks the marketplace
 in each session, a few minutes after your first message. When it finds a new
 beta, it shows `Plugin updated: offstage`. The next start of Claude Code loads
-the new plugin, and the plugin installs the matching offstage binary.
+the new plugin, and the plugin installs the matching Offstage binary for
+beta-channel installs.
 
 To update at once instead, run `claude plugin update offstage@offstage-mrwick1`
 in a terminal, then restart Claude Code.
