@@ -1,5 +1,9 @@
 # Self-update of the MCP server
 
+A Linux install with a release manifest keeps its Offstage and Bare
+executables together. Update it by running the installer. The older MCP
+updater does not replace individual files in a managed payload.
+
 `offstage mcp` updates itself while it runs. It needs no service and no timer outside the server.
 
 ## What it does

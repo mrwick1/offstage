@@ -131,6 +131,29 @@ func TestSelfUpdateOffDoesNothing(t *testing.T) {
 	}
 }
 
+func TestSelfUpdateLeavesManagedReleaseToInstaller(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "release.tsv"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	versionForTest, exeForTest = "v0.11.0", filepath.Join(dir, "offstage")
+	t.Cleanup(func() { versionForTest, exeForTest = "", "" })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		newServer(config.Default()).selfUpdate(ctx, func() { t.Error("restart called") })
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		cancel()
+		<-done
+		t.Fatal("managed payload started the old updater")
+	}
+}
+
 func TestSelfUpdateNoRestartForCodex(t *testing.T) {
 	updateNotice.Store(nil)
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
