@@ -1,10 +1,7 @@
 // Package report builds a beta report bundle and sends it to the beta relay.
 //
-// A bundle holds the tool calls on the screen (from the action log), the
-// environment, the tail of the screen's logs and, from the MCP tool, the
-// screen's element tree and a screenshot. Every text file passes
-// internal/redact, and the user name and host name are replaced, before the
-// bundle leaves the machine. The relay redacts again.
+// A bundle holds the action trace and environment. The caller can include
+// logs and screen captures. Text is redacted before sending.
 package report
 
 import (
@@ -68,6 +65,7 @@ type Request struct {
 	Area     string // crash, isolation-leak, install, desktop, bare, or empty
 	Type     string // bug (or empty), doubt, suggestion or feedback
 	Manual   bool   // filed by a human, not by an agent
+	Logs     bool   // include logs, app output, the Bare journal and crash files
 	Extra    map[string][]byte
 }
 
@@ -116,17 +114,19 @@ func Build(r Request) (*Bundle, error) {
 	if st := sessionTrace(entries, id); len(st) > 0 {
 		files["session-trace.jsonl"] = joinLines(st)
 	}
-	if bl := sessionBlocks(BlocksPath(), id); len(bl) > 0 {
-		files["blocks.jsonl"] = bl
-	}
-	if j := sessionJournal(JournalPath(), id); len(j) > 0 {
-		files["bare/journal.jsonl"] = j
-	}
-	for name, data := range Logs(screen.LogDir(), r.Screen) {
-		files["logs/"+name] = data
-	}
-	if log := RecentLog(screen.LogDir(), r.Screen, time.Now()); log != "" {
-		files["log.txt"] = []byte(log)
+	if r.Logs {
+		if bl := sessionBlocks(BlocksPath(), id); len(bl) > 0 {
+			files["blocks.jsonl"] = bl
+		}
+		if j := sessionJournal(JournalPath(), id); len(j) > 0 {
+			files["bare/journal.jsonl"] = j
+		}
+		for name, data := range Logs(screen.LogDir(), r.Screen) {
+			files["logs/"+name] = data
+		}
+		if log := RecentLog(screen.LogDir(), r.Screen, time.Now()); log != "" {
+			files["log.txt"] = []byte(log)
+		}
 	}
 	if tl := Timeline(trace); tl != "" {
 		files["timeline.txt"] = []byte(tl)
@@ -136,7 +136,7 @@ func Build(r Request) (*Bundle, error) {
 	}
 	var crashes []string
 	fingerprint := Fingerprint(trace, r.Title)
-	if r.Area == "crash" {
+	if r.Logs && r.Area == "crash" {
 		for _, p := range Crashes() {
 			data, err := os.ReadFile(p)
 			if err != nil {
@@ -749,16 +749,21 @@ func PreviewDir() string { return filepath.Join(filepath.Dir(audit.Path()), "rep
 func Save(b *Bundle) (string, error) { return SaveTo(QueueDir(), b) }
 
 // SaveTo writes a bundle under root and returns its directory.
-func SaveTo(root string, b *Bundle) (string, error) {
-	dir := filepath.Join(root, time.Now().UTC().Format("20060102-150405.000000000"))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+func SaveTo(root string, b *Bundle) (string, error) { return saveBundle(root, b, true) }
+
+func saveBundle(root string, b *Bundle, consent bool) (string, error) {
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
 	}
-	// The consent marker goes first: a bundle without it is a legacy bundle,
-	// and a flush never sends it. The zip goes next: a flush reads a bundle
-	// only after meta.json exists.
-	if err := os.WriteFile(filepath.Join(dir, approvedFile), nil, 0o600); err != nil {
+	dir := filepath.Join(root, time.Now().UTC().Format("20060102-150405.000000000"))
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", err
+	}
+	// A flush reads the bundle only after meta.json exists.
+	if consent {
+		if err := os.WriteFile(filepath.Join(dir, approvedFile), nil, 0o600); err != nil {
+			return "", err
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "bundle.zip"), b.Zip, 0o600); err != nil {
 		return "", err

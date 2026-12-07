@@ -1,10 +1,12 @@
 package mcpserver
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
 
+	"github.com/hexadecimil/offstage/internal/audit"
 	"github.com/hexadecimil/offstage/internal/desktop"
 	"github.com/hexadecimil/offstage/internal/registry"
 	"github.com/hexadecimil/offstage/internal/report"
@@ -13,10 +15,10 @@ import (
 )
 
 type reportIn struct {
-	Title     string `json:"title" jsonschema:"one line that names the offstage problem"`
+	Title     string `json:"title,omitempty" jsonschema:"required for a new preview: one line that names the offstage problem"`
 	Expected  string `json:"expected,omitempty" jsonschema:"for a bug: what the tool should have done"`
 	Actual    string `json:"actual,omitempty" jsonschema:"for a bug: what it did instead, with the error text; for other types: the details"`
-	Screen    string `json:"screen,omitempty" jsonschema:"the agent screen it happened on; its tool calls, logs, element tree and a screenshot go into the report"`
+	Screen    string `json:"screen,omitempty" jsonschema:"the agent screen it happened on; its tool calls go into the report"`
 	Session   string `json:"session,omitempty" jsonschema:"the Bare browser session the problem happened in; default: the last Bare session of this agent"`
 	Area      string `json:"area,omitempty" jsonschema:"crash, isolation-leak (a tool touched the human's desktop, cursor or focus), install, desktop or bare (a problem with the bare browser server, bare-mcp)"`
 	Type      string `json:"type,omitempty" jsonschema:"bug (default), doubt, suggestion or feedback"`
@@ -24,25 +26,55 @@ type reportIn struct {
 	PreviewID string `json:"preview_id,omitempty" jsonschema:"with confirmed:true: the preview_id of the preview the human agreed to; that saved report is sent as it is"`
 }
 
-const reportDesc = "Report a problem with offstage itself (area bare: the bare browser server), never the app under test. type bug (default): an error your arguments did not cause, a success that did not happen, a touch on the human's desktop, cursor or focus, or a crash. doubt: unsure how to use offstage. suggestion: a tool or option that would help. feedback: once after a task that used offstage heavily; expected and actual may be empty for these three. One report per distinct item. It carries the screen's tool calls, logs, element tree and screenshot, plus the live Bare session's page data, private data removed. A preview reply: show the human, then call again with that preview_id and confirmed:true after they agree."
+const reportDesc = "Report a problem with offstage itself (area bare: the bare browser server), never the app under test. type bug (default): an error your arguments did not cause, a success that did not happen, a touch on the human's desktop, cursor or focus, or a crash. doubt: unsure how to use offstage. suggestion: a tool or option that would help. feedback: once after a task that used offstage heavily; expected and actual may be empty for these three. One report per distinct item. It creates a local preview. Logs and images require their own settings. Show the preview to the human. After they agree, call again in the same session with only preview_id and confirmed:true."
+
+type reportPreview struct {
+	session *mcp.ServerSession
+	entry   report.Entry
+}
 
 func (s *Server) registerReport(srv *mcp.Server) {
-	tool(s, srv, "report_issue", reportDesc, s.reportIssue)
+	addRequest(srv, "report_issue", reportDesc, func(_ context.Context, req *mcp.CallToolRequest, in reportIn) (*mcp.CallToolResult, []audit.Option, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		res, err := s.reportIssue(in, req.Session)
+		return res, nil, err
+	}, s)
 }
 
-func (s *Server) reportIssue(in reportIn) (*mcp.CallToolResult, error) {
-	return s.fileReport(in, report.QueueDir())
+func (s *Server) reportIssue(in reportIn, session *mcp.ServerSession) (*mcp.CallToolResult, error) {
+	if in.Confirmed && in.PreviewID != "" {
+		return s.confirmReport(in.PreviewID, session)
+	}
+	b, err := s.buildReport(in)
+	if err != nil {
+		return nil, err
+	}
+	p, err := report.SavePreview(b)
+	if err != nil {
+		return nil, screen.Errf(screen.CodeUnsupported, "", "save the preview: %v", err)
+	}
+	if s.reportPreviews == nil {
+		s.reportPreviews = make(map[string]reportPreview)
+	}
+	s.reportPreviews[p.ID] = reportPreview{session: session, entry: p}
+	return textResult(map[string]any{
+		"preview":    fmt.Sprintf("Title: %s\nPlatform: %s\nVersion: %s\n\n%s", b.Meta.Title, b.Meta.Platform, b.Meta.Version, b.Meta.Body),
+		"preview_id": p.ID,
+		"files":      b.Files,
+		"bytes":      len(b.Zip),
+		"next":       "This bundle is saved locally. Show the preview and file list to the human. After they agree, call report_issue in this session with only preview_id and confirmed:true to queue this saved bundle.",
+	}), nil
 }
 
-// fileReport builds the report and saves it in queue.
-func (s *Server) fileReport(in reportIn, queue string) (*mcp.CallToolResult, error) {
+func (s *Server) buildReport(in reportIn) (*report.Bundle, error) {
 	if desktop.IsDesktop(in.Screen) {
 		return nil, screen.Errf(screen.CodeUnsupported, "name the agent screen, or leave screen empty", "a report never reads the human's desktop")
 	}
-	if s.needsConfirm() && in.Confirmed && in.PreviewID != "" {
-		return s.confirmReport(in.PreviewID)
+	if strings.TrimSpace(in.Title) == "" {
+		return nil, screen.Errf(screen.CodeUnsupported, "", "a report needs a title")
 	}
-	req := report.Request{Title: in.Title, Expected: in.Expected, Actual: in.Actual, Area: in.Area, Type: in.Type, Extra: map[string][]byte{}}
+	req := report.Request{Title: in.Title, Expected: in.Expected, Actual: in.Actual, Area: in.Area, Type: in.Type, Logs: s.cfg.Report.Logs, Extra: map[string][]byte{}}
 	var recKey string
 	var resolveErr error
 	if in.Screen != "" {
@@ -89,35 +121,19 @@ func (s *Server) fileReport(in reportIn, queue string) (*mcp.CallToolResult, err
 	if err != nil {
 		return nil, screen.Errf(screen.CodeUnsupported, "", "%v", err)
 	}
-	if s.needsConfirm() {
-		p, err := report.SavePreview(b)
-		if err != nil {
-			return nil, screen.Errf(screen.CodeUnsupported, "", "save the preview: %v", err)
-		}
-		return textResult(map[string]any{
-			"preview":    fmt.Sprintf("Title: %s\nPlatform: %s\nVersion: %s\n\n%s", b.Meta.Title, b.Meta.Platform, b.Meta.Version, b.Meta.Body),
-			"preview_id": p.ID,
-			"files":      b.Files,
-			"bytes":      len(b.Zip),
-			"next":       "Show the preview and the file list to the human. Nothing is sent. After they agree, call report_issue with preview_id and confirmed:true; that saved report is sent as it is. Private data (home paths, user and host names, tokens, URL queries, emails, typed text) is already removed.",
-		}), nil
-	}
-	if _, err := report.SaveTo(queue, b); err != nil {
-		return nil, screen.Errf(screen.CodeUnsupported, "", "queue the report: %v", err)
-	}
-	report.ClearCrashes(b.Crashes)
-	return queuedResult(), nil
+	return b, nil
 }
 
-// needsConfirm: a report is sent only after a human confirmed a preview,
-// unless the human opted in to diagnostics and did not ask to confirm.
-func (s *Server) needsConfirm() bool { return s.cfg.Report.Confirm || !s.cfg.Report.Diagnostics }
-
-// confirmReport queues the saved preview that the human agreed to.
-func (s *Server) confirmReport(id string) (*mcp.CallToolResult, error) {
-	if _, err := report.Adopt(id); err != nil {
+// confirmReport queues the saved preview from the caller's MCP session.
+func (s *Server) confirmReport(id string, session *mcp.ServerSession) (*mcp.CallToolResult, error) {
+	p, ok := s.reportPreviews[id]
+	if !ok || p.session != session {
+		return nil, screen.Errf(screen.CodeUnsupported, "ask for a new preview", "preview %q was not created in this MCP session", id)
+	}
+	if _, err := report.Adopt(p.entry); err != nil {
 		return nil, screen.Errf(screen.CodeUnsupported, "ask for a new preview", "%v", err)
 	}
+	delete(s.reportPreviews, id)
 	return queuedResult(), nil
 }
 

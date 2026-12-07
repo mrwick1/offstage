@@ -88,7 +88,7 @@ func TestBuildRedactsUserHostAndKeepsSteps(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "state", "offstage", "log", "hc-a-app-1-1.log"), []byte(logLine), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b, err := Build(Request{Title: "click on " + host, Expected: "a click", Actual: "capture_failed", Screen: "hc-a",
+	b, err := Build(Request{Title: "click on " + host, Expected: "a click", Actual: "capture_failed", Screen: "hc-a", Logs: true,
 		Extra: map[string][]byte{"snapshot.txt": []byte("user " + u.Username), "screenshot.png": []byte("PNG " + u.Username)}})
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestPreviewIsSentOnlyAfterAdopt(t *testing.T) {
 	if sent, _ := Flush(relay.URL, "osk_abcdefghijklmnopqrstuvwxyz"); len(sent) != 0 {
 		t.Fatalf("flush sent a preview: %v", sent)
 	}
-	if _, err := Adopt(p.ID); err != nil {
+	if _, err := Adopt(p); err != nil {
 		t.Fatal(err)
 	}
 	if sent, _ := Flush(relay.URL, "osk_abcdefghijklmnopqrstuvwxyz"); len(sent) != 1 {
@@ -219,6 +219,38 @@ func TestPreviewIsSentOnlyAfterAdopt(t *testing.T) {
 		if _, err := Lookup(bad); err == nil {
 			t.Errorf("Lookup(%q) succeeded", bad)
 		}
+	}
+}
+
+func TestAdoptRejectsAChangedPreview(t *testing.T) {
+	home(t)
+	b, err := Build(Request{Title: "preview"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := SavePreview(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(p.Dir, "bundle.zip")
+	if err := os.WriteFile(zipPath, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Adopt(p); err == nil {
+		t.Fatal("adopt queued the replacement")
+	}
+	target := filepath.Join(t.TempDir(), "same-bundle.zip")
+	if err := os.WriteFile(target, b.Zip, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(zipPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, zipPath); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	if _, err := Adopt(p); err == nil {
+		t.Fatal("adopt queued a symlink")
 	}
 }
 
@@ -382,7 +414,22 @@ func TestBuildAddsLogAndTimelineRedacted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logDir, "restore.log"), []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(logDir, "hc-a-app-1.log"), []byte("app output"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	b, err := Build(Request{Title: "t", Screen: "hc-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range readZip(t, b.Zip) {
+		if name == "log.txt" || strings.HasPrefix(name, "logs/") {
+			t.Errorf("the default bundle carries %s", name)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = Build(Request{Title: "t", Screen: "hc-a", Logs: true})
 	if err != nil {
 		t.Fatal(err)
 	}

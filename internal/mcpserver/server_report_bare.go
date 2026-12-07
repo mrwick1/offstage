@@ -75,8 +75,8 @@ func (s *Server) bareExtra(key, session string, rc config.Report) (files map[str
 			files["bare/"+file] = []byte(t)
 		}
 	}
-	text("diagnose.txt", "diagnose", map[string]any{}, 0)
 	if rc.Logs {
+		text("diagnose.txt", "diagnose", map[string]any{}, 0)
 		text("network.txt", "network", map[string]any{"failed_only": false, "since_last": false, "max": 200, "peek": true}, 0)
 		text("console.txt", "console", map[string]any{"level": "all", "since_last": false, "max": 200, "peek": true}, 0)
 	}
@@ -96,6 +96,8 @@ func (s *Server) bareExtra(key, session string, rc config.Report) (files map[str
 			}
 		}
 	}
-	text("sessions.txt", "sessions", map[string]any{}, 0)
+	if rc.Logs {
+		text("sessions.txt", "sessions", map[string]any{}, 0)
+	}
 	return files, notes
 }

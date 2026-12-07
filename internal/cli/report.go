@@ -32,7 +32,8 @@ func runReport(e *Env) int {
 	if err := e.parse(fs); err != nil {
 		return ExitUsage
 	}
-	url := config.Fallback().Report.URL
+	rc := config.Fallback().Report
+	url := rc.URL
 	switch fs.Arg(0) {
 	case "login":
 		fmt.Fprintln(e.Stderr, "paste your beta key and press Enter:")
@@ -113,7 +114,7 @@ func runReport(e *Env) int {
 	if strings.TrimSpace(*title) == "" {
 		return e.errorf("%s", reportUsage)
 	}
-	b, err := report.Build(report.Request{Title: *title, Expected: *expected, Actual: *actual, Screen: *screenName, Area: *area, Type: *typ, Manual: true})
+	b, err := report.Build(report.Request{Title: *title, Expected: *expected, Actual: *actual, Screen: *screenName, Area: *area, Type: *typ, Manual: true, Logs: rc.Logs})
 	if err != nil {
 		return e.errorf("%v", err)
 	}

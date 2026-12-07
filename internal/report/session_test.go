@@ -13,9 +13,9 @@ import (
 	"github.com/hexadecimil/offstage/internal/audit"
 )
 
-func buildFiles(t *testing.T) map[string]string {
+func buildFiles(t *testing.T, logs bool) map[string]string {
 	t.Helper()
-	b, err := Build(Request{Title: "t"})
+	b, err := Build(Request{Title: "t", Logs: logs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,10 @@ func TestBuildAddsSessionTraceAndBlocks(t *testing.T) {
 	writeSessionLogs(t, 3)
 	audit.SetSession("s1", "claude-code")
 	t.Cleanup(func() { audit.SetSession("", "") })
-	got := buildFiles(t)
+	if _, ok := buildFiles(t, false)["blocks.jsonl"]; ok {
+		t.Error("the default bundle carries the block log")
+	}
+	got := buildFiles(t, true)
 	st, bl := got["session-trace.jsonl"], got["blocks.jsonl"]
 	if st == "" || bl == "" {
 		t.Fatalf("missing files: %v", got)
@@ -89,7 +92,7 @@ func TestBuildSessionFilesAreCapped(t *testing.T) {
 	writeSessionLogs(t, 600)
 	audit.SetSession("s1", "")
 	t.Cleanup(func() { audit.SetSession("", "") })
-	st := buildFiles(t)["session-trace.jsonl"]
+	st := buildFiles(t, false)["session-trace.jsonl"]
 	if n := strings.Count(st, "\n"); n != 500 {
 		t.Errorf("%d lines, want 500", n)
 	}
@@ -105,7 +108,7 @@ func TestBuildOmitsSessionFilesWithoutSession(t *testing.T) {
 	}
 	writeSessionLogs(t, 3)
 	audit.SetSession("", "")
-	got := buildFiles(t)
+	got := buildFiles(t, true)
 	if _, ok := got["session-trace.jsonl"]; ok {
 		t.Error("session-trace.jsonl present")
 	}

@@ -36,10 +36,10 @@ type Guard struct {
 // Report is the [report] table: where beta reports go and what they carry.
 type Report struct {
 	URL         string // the beta relay
-	Confirm     bool   // report_issue shows the report and sends it only on a second call with confirmed
+	Confirm     bool   // disable automatic reports when diagnostics are on
 	Diagnostics bool   // opt-in: offstage collects and queues reports by itself, and the beta rule and ping run
 	Images      bool   // a report carries screenshots and page or element snapshots
-	Logs        bool   // a report carries the network and console logs of a Bare page
+	Logs        bool   // a report carries native logs, app output, Bare diagnostics and crash files
 	AgentRule   bool   // with Diagnostics: keep the beta reporting rule in the agents' instruction files
 }
 

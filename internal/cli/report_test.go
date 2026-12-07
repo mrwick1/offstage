@@ -46,7 +46,7 @@ func TestReportPreviewSendAndLegacyNeedConfirmation(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(legacy, "meta.json"), []byte(`{"title":"old one"}`), 0o600)
 
 	// A report is a preview: nothing is sent, and flush leaves the legacy bundle.
-	code, out := reportCLI(t, "--title", "it broke", "--type", "doubt")
+	code, out := reportCLI(t, "--title", "it broke", "--type", "doubt", "--dry-run")
 	if code != ExitOK || !strings.Contains(out, "Nothing was sent") || hits.Load() != 0 {
 		t.Fatalf("preview: %d %q hits %d", code, out, hits.Load())
 	}

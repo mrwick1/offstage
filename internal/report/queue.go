@@ -2,6 +2,8 @@ package report
 
 import (
 	"archive/zip"
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,8 +20,13 @@ import (
 const approvedFile = "approved"
 
 func approved(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, approvedFile))
-	return err == nil
+	st, err := os.Lstat(dir)
+	return err == nil && st.IsDir() && regularFile(filepath.Join(dir, approvedFile))
+}
+
+func regularFile(path string) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode().IsRegular()
 }
 
 // Entry is a saved bundle, in the queue or in the preview directory.
@@ -30,6 +37,7 @@ type Entry struct {
 	Legacy  bool // in QueueDir without consent: only the human sends it
 	Meta    relay.Meta
 	Files   []string // names inside the zip
+	zipHash [sha256.Size]byte
 }
 
 // Entries lists the saved bundles of root, oldest first.
@@ -77,32 +85,41 @@ func Lookup(id string) (Entry, error) {
 // SavePreview writes a bundle that waits for a human's confirmation. Flush
 // never reads it.
 func SavePreview(b *Bundle) (Entry, error) {
-	dir, err := SaveTo(PreviewDir(), b)
+	dir, err := saveBundle(PreviewDir(), b, false)
 	if err != nil {
 		return Entry{}, err
 	}
-	_ = os.Remove(filepath.Join(dir, approvedFile)) // a preview is not consent
-	return Entry{ID: filepath.Base(dir), Dir: dir, Preview: true, Meta: b.Meta, Files: b.Files}, nil
+	return Entry{ID: filepath.Base(dir), Dir: dir, Preview: true, Meta: b.Meta, Files: b.Files, zipHash: sha256.Sum256(b.Zip)}, nil
 }
 
-// Adopt moves a confirmed preview into the queue, so a flush sends it.
-func Adopt(id string) (string, error) {
-	e, err := Lookup(id)
-	if err != nil {
-		return "", err
+// Adopt moves the original saved preview into the queue.
+func Adopt(e Entry) (string, error) {
+	if !e.Preview || !claim(e.Dir) {
+		return "", errors.New("cannot claim preview " + e.ID)
 	}
-	if !e.Preview {
-		return "", errors.New("bundle " + id + " is not a preview")
+	defer os.Remove(e.Dir + lockSuffix)
+	metaPath, zipPath := filepath.Join(e.Dir, "meta.json"), filepath.Join(e.Dir, "bundle.zip")
+	if st, err := os.Lstat(e.Dir); err != nil || !st.IsDir() || !regularFile(metaPath) || !regularFile(zipPath) {
+		return "", errors.New("preview " + e.ID + " is missing or invalid")
+	}
+	meta, _ := json.MarshalIndent(e.Meta, "", "  ")
+	savedMeta, metaErr := os.ReadFile(metaPath)
+	savedZip, zipErr := os.ReadFile(zipPath)
+	if metaErr != nil || zipErr != nil || !bytes.Equal(meta, savedMeta) || sha256.Sum256(savedZip) != e.zipHash {
+		return "", errors.New("preview " + e.ID + " has changed")
 	}
 	if err := os.MkdirAll(QueueDir(), 0o700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(e.Dir, approvedFile), nil, 0o600); err != nil {
+	marker := filepath.Join(e.Dir, approvedFile)
+	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
 		return "", err
 	}
+	_ = f.Close()
 	dst := filepath.Join(QueueDir(), e.ID)
 	if err := os.Rename(e.Dir, dst); err != nil {
-		_ = os.Remove(filepath.Join(e.Dir, approvedFile))
+		_ = os.Remove(marker)
 		return "", err
 	}
 	return dst, nil
@@ -115,8 +132,11 @@ func SendEntry(url, key string, e Entry) (string, error) {
 	}
 	lock := e.Dir + lockSuffix
 	defer os.Remove(lock)
-	b := Bundle{Meta: e.Meta}
-	b.Zip, _ = os.ReadFile(filepath.Join(e.Dir, "bundle.zip"))
+	data, err := os.ReadFile(filepath.Join(e.Dir, "bundle.zip"))
+	if err != nil {
+		return "", err
+	}
+	b := Bundle{Meta: e.Meta, Zip: data}
 	res, err := Send(url, key, &b)
 	if err != nil {
 		return "", err

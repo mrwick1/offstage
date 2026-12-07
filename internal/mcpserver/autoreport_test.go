@@ -123,7 +123,7 @@ func TestAnInternalErrorIsQueuedAsAnAutomaticReport(t *testing.T) {
 		metas, _ := filepath.Glob(filepath.Join(report.QueueDir(), "*", "meta.json"))
 		if len(metas) == 1 {
 			data, _ := os.ReadFile(metas[0])
-			if !strings.Contains(string(data), `"title": "[auto] breaks failed with internal"`) || !strings.Contains(string(data), "offstage broke") {
+			if !strings.Contains(string(data), `"title": "[auto] breaks failed with internal"`) || strings.Contains(string(data), "offstage broke") {
 				t.Errorf("meta: %s", data)
 			}
 			return
