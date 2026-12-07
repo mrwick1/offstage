@@ -26,7 +26,7 @@ printf '#!/bin/sh\necho go-ran > "%s/go-ran"\nexit 1\n' "$tmp" > "$tmp/stub/go"
 chmod +x "$tmp/stub/go"
 # The binary in place before the update: an old release, or one built from
 # the cache by the old launcher.
-for old in v0.0.1 source; do
+for old in v0.0.1-beta.1 source; do
 rm -f "$tmp/go-ran"
 mkdir -p "$tmp/home/.local/bin"
 printf '#!/bin/sh\n[ "$1" = version ] && echo %s\nexit 0\n' "$old" > "$tmp/home/.local/bin/offstage"
@@ -43,3 +43,10 @@ env -i PATH="$tmp/stub:/usr/bin:/bin" HOME="$tmp/home" OFFSTAGE_RELEASE_BASE="fi
   bash "$tmp/plugin/bin/offstage-mcp" </dev/null >/dev/null 2>"$tmp/err"
 [ -x "$tmp/home/.local/bin/bare-drive" ] || { cat "$tmp/err"; exit 1; }
 echo 'PASS the launcher repairs missing Bare beside a current offstage'
+
+printf '#!/bin/sh\n[ "$1" = version ] && echo v0.0.1\nexit 0\n' > "$tmp/home/.local/bin/offstage"
+before=$(sha256sum "$tmp/home/.local/bin/offstage")
+env -i PATH="$tmp/stub:/usr/bin:/bin" HOME="$tmp/home" OFFSTAGE_RELEASE_BASE="file://$tmp/release" OFFSTAGE_BARE_RELEASE_BASE="file://$tmp/release" \
+  bash "$tmp/plugin/bin/offstage-mcp" </dev/null >/dev/null 2>"$tmp/err"
+[ "$before" = "$(sha256sum "$tmp/home/.local/bin/offstage")" ] || { cat "$tmp/err"; exit 1; }
+echo 'PASS a newer beta plugin does not replace a stable installation'

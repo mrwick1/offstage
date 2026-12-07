@@ -28,7 +28,10 @@
 #                            or none (default: every agent found on the machine)
 #   --binary-only            step 2 only, bare included (what the plugin's launcher runs)
 #   --bare-only              bare only (what the plugin's launcher and hook run)
-#   --uninstall              remove the binary, the registrations and offstage's state
+#   --channel stable|beta    select a release channel explicitly
+#   --rollback              use the previous verified Linux payload
+#   --uninstall             remove the binaries and agent registrations
+#   --purge                 with --uninstall, remove saved configuration and state
 #   OFFSTAGE_VERSION=vX.Y.Z  pin a release (default: the latest stable)
 #   OFFSTAGE_FROM_SOURCE=1  build from source with Go
 #   OFFSTAGE_BIN_DIR=DIR     where the binary goes (default ~/.local/bin)
@@ -42,6 +45,8 @@ set -euo pipefail
 REPO=${OFFSTAGE_REPO:-mrwick1/offstage}
 BIN_DIR=${OFFSTAGE_BIN_DIR:-$HOME/.local/bin}
 AGENTS=${OFFSTAGE_AGENTS:-all}
+CHANNEL=
+PURGE=0
 # The bare release: "latest" is the newest one. Keep the default equal to the
 # one in install.ps1.
 BARE_VERSION=${OFFSTAGE_BARE_VERSION:-latest}
@@ -130,6 +135,22 @@ latest_version() {
   case $url in */tag/*) echo "${url##*/tag/}" ;; *) return 1 ;; esac
 }
 
+latest_beta() {
+  curl -fsSL "https://raw.githubusercontent.com/$REPO/beta/.claude-plugin/plugin.json" \
+    | sed -n 's/.*"version": *"\([^"]*\)".*/v\1/p' | head -1
+}
+
+# A managed install retains the channel of its selected tag.
+installed_channel() {
+  if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ] &&
+     grep -q $'^offstage\tv[0-9].*-.*$' "$BIN_DIR/.offstage-releases/current/release.tsv"; then
+    echo beta
+  else
+    echo stable
+  fi
+}
+
+
 # is_checkout reports whether SRC_DIR is a offstage source checkout.
 is_checkout() { [ -f "$SRC_DIR/go.mod" ] && [ -f "$SRC_DIR/cmd/offstage/main.go" ]; }
 
@@ -141,6 +162,10 @@ build_from_source() {
   fi
   say "building from source in $src"
   (cd "$src" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/hexadecimil/offstage/internal/version.Version=$(git -C "$src" describe --tags --always --dirty 2>/dev/null || echo source)" -o "$BIN_DIR/offstage" ./cmd/offstage)
+}
+
+clear_hold() {
+  if [ "$mode" != bare ] && [ -e "$1/hold" ]; then unlink "$1/hold" || true; fi
 }
 
 payload_ok() {
@@ -193,6 +218,7 @@ install_payload() (
   previous=$(readlink "$release_dir/current" 2>/dev/null || true)
   if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ] &&
     cmp -s "$manifest" "$release_dir/current/release.tsv" && payload_ok "$release_dir/current" "$a"; then
+    clear_hold "$release_dir"
     say "offstage $tag and Bare $bare already installed"
     return
   fi
@@ -231,6 +257,7 @@ install_payload() (
     die "could not update $BIN_DIR/offstage"
   fi
   stage=
+  clear_hold "$release_dir"
   say "installed $BIN_DIR/offstage ($tag, Bare $bare)"
 )
 
@@ -243,9 +270,23 @@ install_binary() {
     return
   fi
   a=$(arch)
-  if [ -z "$version" ]; then version=$(latest_version) || true; fi
-  [ -n "$version" ] || die "no stable release of $REPO; set OFFSTAGE_VERSION to install a beta"
+  local channel=${CHANNEL:-$(installed_channel)}
+  if [ -z "$version" ]; then
+    if [ "$channel" = beta ]; then
+      version=$(latest_beta) || true
+      [ -n "$version" ] || die "could not resolve the beta release of $REPO"
+      [[ $version = *-* ]] || die "the beta channel returned a stable version"
+    else
+      version=$(latest_version) || true
+      [ -n "$version" ] || die "no stable release of $REPO; set OFFSTAGE_VERSION to install a beta"
+      [[ $version != *-* ]] || die "the stable channel returned a prerelease"
+    fi
+  fi
   [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "invalid release version: $version"
+  case "$CHANNEL:$version" in
+    stable:*-*) die "$version is outside the selected channel" ;;
+    beta:*) [[ $version = *-* ]] || die "$version is outside the selected channel" ;;
+  esac
   [ "${OFFSTAGE_NO_BARE:-0}" != 1 ] || die "Bare is required; OFFSTAGE_NO_BARE is no longer supported"
   VERSION=$version
   base=${OFFSTAGE_RELEASE_BASE:-"https://github.com/$REPO/releases/download/$version"}
@@ -466,16 +507,35 @@ install_notifyd() {
     && say "offstage-notifyd.service enabled" || warn "could not enable offstage-notifyd.service; run  systemctl --user enable --now offstage-notifyd.service"
 }
 
+# Rollback updates the same link that selects a payload at install time.
+rollback() (
+  local release_dir=$BIN_DIR/.offstage-releases previous a pointer
+  [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ] ||
+    die "no managed Offstage installation"
+  [ ! -L "$release_dir" ] || die "release store is a symlink: $release_dir"
+  exec 9>"$release_dir/install.lock" && flock -w 30 9 || die "another offstage installation is in progress"
+  previous=$(readlink "$release_dir/previous") || die "no previous Linux payload"
+  [[ $previous =~ ^payload-v[0-9A-Za-z.-]+$ ]] || die "invalid previous payload"
+  a=$(arch)
+  payload_ok "$release_dir/$previous" "$a" || die "previous payload is incomplete or corrupt"
+  pointer=$(mktemp -d "$release_dir/.rollback.XXXXXXXX") || die "could not stage rollback"
+  trap 'if [ -L "$pointer/current" ]; then unlink "$pointer/current"; fi; rmdir "$pointer"' EXIT
+  ln -s "$previous" "$pointer/current" || die "could not stage rollback"
+  : > "$release_dir/hold" || die "could not leave updates on hold"
+  mv -Tf "$pointer/current" "$release_dir/current" || die "could not select the previous payload"
+  say "rolled back to $("$BIN_DIR/offstage" version); restart your agent to use it"
+)
+
 # --- uninstall ---------------------------------------------------------------------
 
 uninstall() {
-  say "removing offstage from the agents, the binary and offstage's state (the packages stay)"
-  unregister_agents
-  # Only when this installer put bare there: a bare of the user's own stays.
-  if [ -e "$BARE_MARK_DIR/bare-installed" ]; then
-    unregister_agents bare
-    rm -f "$BIN_DIR/bare-mcp" "$BIN_DIR/bare-drive"
+  local release_dir=$BIN_DIR/.offstage-releases payload
+  if [ -d "$release_dir" ]; then
+    [ ! -L "$release_dir" ] || die "release store is a symlink: $release_dir"
+    exec 9>"$release_dir/install.lock" && flock -w 30 9 || die "another offstage installation is in progress"
   fi
+  say "removing offstage and its agent registrations"
+  unregister_agents
   systemctl --user disable --now offstage-notifyd.service >/dev/null 2>&1 || true
   rm -f "$UNIT_DIR/offstage-notifyd.service"
   if [ -x "$BIN_DIR/offstage" ]; then
@@ -483,7 +543,17 @@ uninstall() {
     "$BIN_DIR/offstage" gc --all >/dev/null 2>&1 || true
   fi
   rm -f "$BIN_DIR/offstage"
-  rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/offstage" "${XDG_CONFIG_HOME:-$HOME/.config}/offstage"
+  if [ -d "$release_dir" ]; then
+    rm -f "$release_dir/current" "$release_dir/previous" "$release_dir/hold"
+    for payload in "$release_dir"/payload-v*; do
+      if [ -d "$payload" ] && [ ! -L "$payload" ]; then rm -rf -- "$payload"; fi
+    done
+  fi
+  if [ "$PURGE" = 1 ]; then
+    rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/offstage" "${XDG_CONFIG_HOME:-$HOME/.config}/offstage" "${XDG_DATA_HOME:-$HOME/.local/share}/offstage"
+  else
+    say "saved state and settings stay; add --purge to remove them"
+  fi
   say "done. cage, ffmpeg, wl-clipboard, tesseract, its English data and at-spi2-core stay installed; remove them with your package manager"
 }
 
@@ -495,13 +565,18 @@ while [ $# -gt 0 ]; do
     --binary-only) mode=binary ;;
     --bare-only) mode=bare ;;
     --uninstall) mode=uninstall ;;
+    --purge) PURGE=1 ;;
+    --rollback) mode=rollback ;;
+    --channel) shift; CHANNEL=${1:-}; case "$CHANNEL" in stable|beta) ;; *) die "--channel needs stable or beta" ;; esac ;;
     --agents) shift; AGENTS=${1:-}; [ -n "$AGENTS" ] || die "--agents needs a list" ;;
     --agents=*) AGENTS=${1#--agents=} ;;
-    *) die "usage: install.sh [--agents LIST] [--binary-only | --bare-only | --uninstall]" ;;
+    *) die "usage: install.sh [--agents LIST] [--channel stable|beta] [--binary-only | --bare-only | --rollback | --uninstall [--purge]]" ;;
   esac
   shift
 done
+[ "$PURGE" = 0 ] || [ "$mode" = uninstall ] || die "--purge requires --uninstall"
 case $mode in
+  rollback) rollback ;;
   binary) install_binary; write_config ;;
   bare)
     if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ]; then
