@@ -13,15 +13,20 @@ import (
 	"github.com/hexadecimil/offstage/internal/desktop"
 	"github.com/hexadecimil/offstage/internal/perceive"
 	"github.com/hexadecimil/offstage/internal/registry"
+	"github.com/hexadecimil/offstage/internal/reviewhtml"
 	"github.com/hexadecimil/offstage/internal/screen"
+	"github.com/hexadecimil/offstage/internal/session"
 )
 
 type stepsIn struct {
-	Ack       string `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
-	Screen    string `json:"screen,omitempty"`
-	Window    string `json:"window,omitempty" jsonschema:"screen desktop: window of the snapshot"`
-	Steps     string `json:"steps" jsonschema:"one step per line; # starts a comment"`
-	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"ms an expect line waits, default 2000"`
+	Ack              string `json:"ack,omitempty" jsonschema:"reason for an ack_required block"`
+	Screen           string `json:"screen,omitempty"`
+	Window           string `json:"window,omitempty" jsonschema:"screen desktop: window of the snapshot"`
+	Steps            string `json:"steps" jsonschema:"one step per line; # starts a comment"`
+	TimeoutMs        int    `json:"timeout_ms,omitempty" jsonschema:"ms an expect line waits, default 2000"`
+	ReportPath       string `json:"report_path,omitempty" jsonschema:"write a private offline review to this new .html file"`
+	BeforeCheckpoint string `json:"before_checkpoint,omitempty" jsonschema:"select an owned checkpoint RUN/NAME for the report"`
+	AfterCheckpoint  string `json:"after_checkpoint,omitempty" jsonschema:"select an owned checkpoint RUN/NAME for the report"`
 }
 
 const (
@@ -33,7 +38,7 @@ const (
 var stepsPoll = 100 * time.Millisecond
 
 func (s *Server) registerSteps(srv *mcp.Server) {
-	tool(s, srv, "steps", `Run native-app steps in one call, by locator instead of ref. One per line: click|double_click|hover LOC, type LOC "text", scroll LOC up|down, key ctrl+s, expect LOC CHECK (retries until timeout_ms). LOC is role=button name="Save" (name~"part" for a substring). Stops at the first failure: a missing or ambiguous LOC fails. The reply starts with "ok (" or "FAILED line N".`, s.steps)
+	tool(s, srv, "steps", `Run native-app steps in one call, by locator instead of ref. One per line: click|double_click|hover LOC, type LOC "text", scroll LOC up|down, key ctrl+s, expect LOC CHECK (retries until timeout_ms). LOC is role=button name="Save" (name~"part" for a substring). Stops at the first failure: a missing or ambiguous LOC fails. The reply starts with "ok (" or "FAILED line N". Set report_path to export a local HTML review.`, s.steps)
 }
 
 // step is one parsed line.
@@ -129,24 +134,33 @@ func quotedStart(s string) int {
 
 // stepEnv is what the steps run against. act is the act tool.
 type stepEnv struct {
-	src perceive.Source
-	t   *perceive.Table
-	in  stepsIn
-	act func(context.Context, actIn) (*mcp.CallToolResult, error)
+	src    perceive.Source
+	t      *perceive.Table
+	in     stepsIn
+	act    func(context.Context, actIn) (*mcp.CallToolResult, error)
+	review *reviewhtml.Run
 }
 
 // run runs the steps. It returns "" when all pass, else the report of the
 // first failure, which starts with "FAILED line N".
 func (e stepEnv) run(ctx context.Context, steps []step, expectWait time.Duration) string {
-	for _, st := range steps {
-		var why string
+	for i, st := range steps {
+		var why, reason string
 		if st.verb == "expect" {
 			why = e.expect(ctx, st, expectWait)
+			reason = "Expectation not met"
 		} else {
-			why = e.action(ctx, st)
+			why, reason = e.action(ctx, st)
 		}
 		if why != "" {
+			if e.review != nil {
+				e.review.Status = reviewhtml.Failed
+				e.review.Rows[i].Status, e.review.Rows[i].Reason = reviewhtml.Failed, reason
+			}
 			return fmt.Sprintf("FAILED line %d: %s: %s", st.n, st.raw, why)
+		}
+		if e.review != nil {
+			e.review.Rows[i].Status = reviewhtml.Passed
 		}
 	}
 	return ""
@@ -154,36 +168,36 @@ func (e stepEnv) run(ctx context.Context, steps []step, expectWait time.Duration
 
 // action resolves the one node of the step and acts on it as act does. A
 // key step has no locator: act still needs a ref, so any node serves.
-func (e stepEnv) action(ctx context.Context, st step) string {
+func (e stepEnv) action(ctx context.Context, st step) (string, string) {
 	got, near, err := perceive.Locate(ctx, e.src, e.t, st.loc)
 	switch {
 	case err != nil:
-		return err.Error()
+		return err.Error(), "Could not read the target"
 	case len(got) == 0 && st.verb == "key":
-		return "not_found: no element on the screen"
+		return "not_found: no element on the screen", "No element on the screen"
 	case len(got) == 0:
 		why := "not_found: no element matches"
 		if len(near) > 0 {
 			why += "\nnearest: " + strings.Join(near, ", ")
 		}
-		return why
+		return why, "Element not found"
 	case len(got) > 1 && st.verb != "key":
 		names := make([]string, 0, 3)
 		for _, n := range got[:min(len(got), 3)] {
 			names = append(names, fmt.Sprintf("%s %q", n.Role, n.Name))
 		}
-		return fmt.Sprintf("duplicate: %d elements match (%s); add role= or an exact name=", len(got), strings.Join(names, ", "))
+		return fmt.Sprintf("duplicate: %d elements match (%s); add role= or an exact name=", len(got), strings.Join(names, ", ")), "Multiple elements matched"
 	}
 	off := false // the expect lines are the check
 	res, err := e.act(ctx, actIn{Ack: e.in.Ack, Screen: e.in.Screen, Window: e.in.Window, Ref: got[0].Ref, Op: st.verb,
 		Text: st.text, Keys: st.keys, Direction: st.dir, Verify: &off})
 	switch {
 	case err != nil:
-		return err.Error()
+		return err.Error(), "Native action failed"
 	case res != nil && res.IsError:
-		return resultText(res)
+		return resultText(res), "Native action failed"
 	}
-	return ""
+	return "", ""
 }
 
 // expect reads the screen every stepsPoll until the line holds or wait ends.
@@ -215,13 +229,46 @@ func stepsSource(pin string) string {
 	return pin
 }
 
-func (s *Server) steps(in stepsIn) (*mcp.CallToolResult, error) {
+func (s *Server) steps(in stepsIn) (result *mcp.CallToolResult, runErr error) {
+	var review *reviewhtml.Run
+	if in.ReportPath != "" {
+		review = &reviewhtml.Run{Title: "Native run", Item: "Steps", Status: reviewhtml.Incomplete, Reason: "Could not open the target."}
+		defer func() {
+			selection := reviewhtml.Selection{Before: in.BeforeCheckpoint, After: in.AfterCheckpoint}
+			if err := reviewhtml.Write(in.ReportPath, *review, selection, session.Current()); err != nil {
+				warning := fmt.Errorf("HTML review: %w", err)
+				switch {
+				case runErr != nil:
+					runErr = fmt.Errorf("%w\n%s", runErr, warning)
+				case result != nil:
+					result.Content = append(result.Content, &mcp.TextContent{Text: warning.Error()})
+				default:
+					runErr = warning
+				}
+			} else if result != nil {
+				result.Content = append(result.Content, &mcp.TextContent{Text: "HTML review saved: " + in.ReportPath})
+			}
+		}()
+	} else if in.BeforeCheckpoint != "" || in.AfterCheckpoint != "" {
+		return nil, fmt.Errorf("checkpoint selection needs report_path")
+	}
 	if err := noWindow(in.Screen, in.Window); err != nil {
 		return nil, err
 	}
 	steps, err := parseSteps(in.Steps)
 	if err != nil {
+		if review != nil {
+			var line int
+			_, _ = fmt.Sscanf(err.Error(), "FAILED line %d:", &line)
+			review.Status, review.Reason = reviewhtml.Failed, ""
+			review.Rows = []reviewhtml.Row{{Name: "Script", Status: reviewhtml.Failed, Line: line, Reason: "Invalid step"}}
+		}
 		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}, nil
+	}
+	if review != nil {
+		for _, st := range steps {
+			review.Rows = append(review.Rows, reviewhtml.Row{Name: st.verb, Line: st.n, Status: reviewhtml.NotRun})
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stepsTimeout)
 	defer cancel()
@@ -256,7 +303,10 @@ func (s *Server) steps(in stepsIn) (*mcp.CallToolResult, error) {
 		wait = time.Duration(in.TimeoutMs) * time.Millisecond
 	}
 	start := time.Now()
-	env := stepEnv{src: src, t: t, in: in, act: s.actContext}
+	env := stepEnv{src: src, t: t, in: in, act: s.actContext, review: review}
+	if review != nil {
+		review.Status, review.Reason = reviewhtml.Passed, ""
+	}
 	if why := env.run(ctx, steps, wait); why != "" {
 		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: why}}}, nil
 	}

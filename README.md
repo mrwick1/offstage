@@ -226,6 +226,28 @@ calls of the session and the `expect` lines the agent passed. Typed text stays
 out of the file: `fill` lines use `${TEXT_N}`, so pass those as `vars` (or
 `--var TEXT_1=...` to `offstage test`).
 
+### Offline review
+
+Pass `--html FILE` to `offstage test` to write a private HTML review with a
+status for each test and the line and reason category of known failures.
+
+```sh
+offstage test tests/ --html review.html \
+  --before-checkpoint baseline/home --after-checkpoint candidate/home
+```
+
+For native app steps, pass `report_path` to the `steps` MCP tool. Its review
+includes the status of each step, including steps skipped after a failure.
+Use `before_checkpoint` and `after_checkpoint` to select images in that tool.
+
+The run keeps its test failure status when export fails. The report requires
+a new `.html` file in an existing directory. It opens offline and keeps test
+and step names, status, and failure categories. Raw
+commands and traces stay in their original outputs. Each optional `RUN/NAME`
+must identify an existing checkpoint owned by the calling session. A missing,
+foreign, or oversized checkpoint appears as unavailable. Selected images
+are embedded in the file. Review their contents before sharing the file.
+
 ## Configuration
 
 A screen is a virtual monitor of `width` × `height` pixels. Screenshots have
