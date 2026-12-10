@@ -42,18 +42,18 @@ import (
 )
 
 const instructions = `offstage ships Bare, its own browser. Never use Chrome.
-browser_* calls are headless by default and need no screen_create. To show the browser, pass a cage screen's name as screen (one session per screen); never window=true. End with browser_close, then screen_destroy.
-Native apps: screen_create -> app_launch -> snapshot/act/find -> screen_destroy; unprefixed snapshot, act and find are not for Bare pages. Launch graphical apps only in an offstage screen, not on the human's desktop. Never change the human's focus, cursor or workspaces; desktop_* only for the human's own apps.
-Servers (Linux): task_create, task_launch, task_id to screen_create, task_close.
+browser_* calls are headless and need no screen_create. To show it, pass a cage screen name as screen (one per screen); never window=true. End with browser_close, then screen_destroy.
+Native apps: screen_create -> app_launch -> snapshot/act/find -> screen_destroy (snapshot, act and find are not for Bare pages). Launch GUI apps only in an offstage screen. Never change the human's focus, cursor or workspaces; desktop_* only for their own apps.
+Servers: task_create, task_launch, task_id to screen_create, task_close.
 Recording: record_start (crop none), record_stop. Warn the human before desktop recording.
 ` + bareLoop + reportNote
 
 // bareLoop teaches the Bare loop. Bare's own initialize text does not reach the agent.
-const bareLoop = `Bare loop: browser_open (unique session), browser_snapshot or browser_find for refs, browser_act with a fresh ref or loc, then check evidence on the page (browser_act expect, browser_read), never the click receipt alone. Read the error and page before you retry a side effect. Refs end at navigation. browser_eval reads only. Report Bare problems with report_issue, area bare: call, result, expected.
+const bareLoop = `Bare loop: browser_open (unique session), browser_snapshot or browser_find for refs, browser_act with a fresh ref or loc, then check the page (browser_act expect, browser_read), never the click receipt alone. Read the error and page before you retry a side effect. Refs end at navigation. browser_eval reads only. Report Bare problems with report_issue, area bare: call, result, expected.
 `
 
 // reportNote tells the agent when to file a beta report, on every platform.
-const reportNote = `Beta: call report_issue once per problem when offstage misbehaves (an unexplained error, false success, a touch on the human's desktop, cursor or focus, a crash). Type doubt when unsure how to use offstage, suggestion for a missing tool or option, feedback once after heavy use. Show the preview to the human. After they agree, call report_issue with its preview_id and confirmed:true in the same session. Never for the app under test, bad arguments or a guard block.`
+const reportNote = `Beta: call report_issue once per problem when offstage misbehaves (unexplained error, false success, touching the human's desktop, cursor or focus, crash). Type doubt when unsure how to use offstage, suggestion for a missing tool, feedback once after heavy use. Show the human the preview; once they agree, call report_issue with its preview_id and confirmed:true in this session. Never for the app under test, bad arguments or a guard block.`
 
 // Server holds the per-session state.
 type Server struct {

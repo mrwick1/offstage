@@ -27,7 +27,7 @@ var windowsTools = map[string]bool{
 
 const windowsInstructions = `
 Headed Chrome on Windows: screen_create kind="windows-chrome" in the interactive session (needs installed Chrome), then chrome_navigate, snapshot, act, find, screenshot or the coordinate tools. Open the read-only mirror only when the human asks. Call screen_destroy when done.
-Native apps: screen_create kind="windows-apps", then app_launch (warn the human first), snapshot, find, act and screenshot. Coordinate tools, key and hover are refused there.
+Native apps: screen_create kind="windows-apps", then app_launch (warn the human first), snapshot, find, act and screenshot. Coordinate tools, key and hover are refused.
 `
 
 // instructionsOffLinux replaces the instructions where there are only
