@@ -57,6 +57,9 @@ Offstage tag and commit, the exact Bare tag from `BARE_VERSION`, and one line
 per asset with its SHA-256 digest. Tabs separate fields. Asset names match the
 published filenames. The Offstage hashes are checked against the built files.
 Bare hashes come from the pinned Bare release's `SHA256SUMS`.
+Installs keep the Bare of their release and do not update it separately.
+The script stops when `BARE_VERSION` is not the newest stable Bare release.
+Set `BARE_VERSION` to that release before you tag.
 
 Publish a stable-version tag with `tools/release-local.sh --candidate TAG`.
 That creates a GitHub prerelease with the final version embedded. Test those
