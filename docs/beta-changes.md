@@ -6,6 +6,22 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.1 (2026-12-11)
+
+- Bare v0.1.37 rolls out with this build (Linux and Windows). Installs now
+  get the newest Bare of each release; the previous builds pinned v0.1.34.
+  Fix (OFS-89): `ByteLengthQueuingStrategy` and `CountQueuingStrategy` exist,
+  and a `ReadableStream` accepts a strategy `size`. Fix (OFS-90, OFS-92):
+  module scripts up to 128 MiB load, and a module that fails names itself.
+  Fix (OFS-91): canvas 2D `stroke()` and path `fill()` paint pixels. Fix
+  (OFS-95): scripts can set `startTime` and `currentTime` of an Animation, so
+  hover animations and their timers keep working. Fix (OFS-98):
+  `TextDecoder` accepts `latin1` and other windows-1252 labels. Retest: large
+  Vite dev apps, canvas charts, animated hover menus, and pages that decode
+  latin1 text.
+- Changed (Linux and Windows): the server instructions are shorter. The
+  rules stay the same.
+
 ## v0.11.3-beta.1
 
 - The Windows installer verifies the Offstage and Bare payloads from the
