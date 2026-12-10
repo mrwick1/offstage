@@ -13,7 +13,7 @@ sha256sum -b "${bare[@]}" > bare.sums
 commit=0708a392a2aa4e9253b3d057e42ce0ae2764104c
 manifest() { bash "$root/tools/release-manifest.sh" v0.11.0-rc.1 "$commit" "$tmp" "$1"; }
 {
-  printf 'format\t1\noffstage\tv0.11.0-rc.1\ncommit\t%s\nbare\tv0.1.34\n' "$commit"
+  printf 'format\t1\noffstage\tv0.11.0-rc.1\ncommit\t%s\nbare\t%s\n' "$commit" "$(<"$root/BARE_VERSION")"
   for asset in "${payload[@]}" "${bare[@]}"; do
     read -r digest _ < <(sha256sum "$asset")
     printf 'asset\t%s\t%s\n' "$asset" "$digest"

@@ -63,6 +63,13 @@ inputs=$(mktemp -d)
 trap 'rm -rf "$inputs"' EXIT
 bare=$(<BARE_VERSION)
 [[ $bare =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release-local: invalid Bare version '$bare'" >&2; exit 1; }
+if [[ -z ${OFFSTAGE_BARE_RELEASE_BASE:-} ]]; then
+    # Installs keep the Bare of their release, so an old pin keeps fixed Bare bugs from testers.
+    latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/mrwick1/bare/releases/latest)
+    latest=${latest##*/}
+    [[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release-local: no newest Bare release found ('$latest')" >&2; exit 1; }
+    [[ $bare == "$latest" ]] || { echo "release-local: BARE_VERSION is $bare, but the newest Bare is $latest" >&2; exit 1; }
+fi
 bare_base=${OFFSTAGE_BARE_RELEASE_BASE:-"https://github.com/mrwick1/bare/releases/download/$bare"}
 curl -fsSL "$bare_base/SHA256SUMS" -o "$inputs/bare.sums"
 tools/release-manifest.sh "$tag" "$(git rev-parse HEAD)" dist "$inputs/bare.sums" > "$inputs/release.tsv"
