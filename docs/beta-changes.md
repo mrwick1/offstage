@@ -6,6 +6,16 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.2 (2026-12-12)
+
+- Bare v0.1.38 rolls out with this build (Linux and Windows). Fix (OFS-102):
+  `Intl` has date and number data for 31 more locales, such as `id-ID`,
+  `de-DE`, `fr-FR`, `ja` and `zh`. `toLocaleDateString`, `toLocaleString`,
+  `DateTimeFormat`, `NumberFormat`, `PluralRules` and `Segmenter` now format
+  in these locales instead of en-US. `RelativeTimeFormat`, `ListFormat`,
+  `DisplayNames` and `Collator` stay English. Retest: pages that format dates
+  or numbers in a non-English locale.
+
 ## v0.11.5-beta.1 (2026-12-11)
 
 - Bare v0.1.37 rolls out with this build (Linux and Windows). Installs now
