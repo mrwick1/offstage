@@ -6,6 +6,36 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.14 (2026-12-25)
+
+- Windows: screenshots of a headed `windows-chrome` screen no longer wait
+  for the GPU. On one machine with an AMD Radeon 780M, a screenshot went
+  from 1436 ms to 142 ms. The gain on other GPUs is not known. The page is
+  now composited in software, so pixels can differ slightly from an image
+  kept from an earlier build. Retest: screenshot a still page, and tell us
+  the time before and after.
+- Chrome pages: a snapshot reads all element positions in one call instead
+  of one call per element, and `act` reads no positions while it waits.
+- New `fill` in `act`, `steps` and `offstage act` replaces the text of a
+  field. It refuses an element that takes no text, such as a select.
+  Retest: fill a field that already has text.
+- New in `steps`: `in="Billing"` and `nth=2` tell similar elements apart,
+  and `try` skips a step when its element is absent.
+- New `screenshot` options: `annotate` draws a ref on each control, `ref`
+  captures one element, and `if_changed` sends no image when nothing
+  changed. They work on agent screens, not on the `desktop` screen.
+- `snapshot since` accepts any of the last 8 revisions. OCR keeps the text
+  of the last 8 frames, so a repeated read of the same frame is instant.
+- `browser_act` and related tools send each reply once, as plain text. They
+  no longer return `structuredContent`. A page diff shows the first 40
+  lines, then up to 20 later lines with alerts, dialogs, status, invalid
+  fields and the focused field.
+- New opt-in profile `tools = "lean"`: the tool list starts with only
+  `load_tools`, and the agent loads the groups that it needs. It needs a
+  client that reads the tool list again when it changes. It is not tested
+  with a real agent yet. The default stays `core`.
+- Bare stays at v0.1.50.
+
 ## v0.11.5-beta.13 (2026-12-24)
 
 - Bare v0.1.50 rolls out with this build (Linux and Windows). It brings
