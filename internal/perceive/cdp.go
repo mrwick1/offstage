@@ -348,6 +348,11 @@ func (s *cdpSource) read(ctx context.Context, target, typ string, boxes bool) (*
 // a DOM.getBoxModel for each node.
 const minBulk = 32
 
+// maxPerNode is the number of DOM nodes for each kept node above which the
+// snapshot costs more: it holds the whole DOM, hidden parts too. Measured on
+// pages of 40 to 1000 buttons with 0 to 10000 hidden elements.
+const maxPerNode = 4
+
 // glyphRoles are the nodes of plain text. DOM.getBoxModel rounds their box out
 // to whole pixels, a few pixels from the bulk one, so they are no
 // reference for the scale.
@@ -362,6 +367,13 @@ var glyphRoles = map[string]bool{"StaticText": true, "InlineTextBox": true, "Lis
 func (s *cdpSource) bulkBoxes(ctx context.Context, session string, f *frame) error {
 	if len(f.nodes) < minBulk {
 		return nil
+	}
+	var dom struct{ Nodes int }
+	if err := s.call(ctx, session, "Memory.getDOMCounters", nil, &dom); err != nil || dom.Nodes > maxPerNode*len(f.nodes) {
+		if err == nil || isProto(err) {
+			return nil
+		}
+		return err
 	}
 	var snap struct {
 		Documents []struct {
