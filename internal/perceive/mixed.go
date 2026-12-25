@@ -121,3 +121,11 @@ func (s *mixedSource) Close() error {
 }
 
 func isOCRKey(key string) bool { return strings.HasPrefix(key, "ocr:") }
+
+// TakesText passes a tree node to a tree that can tell.
+func (s *mixedSource) TakesText(ctx context.Context, key string) (bool, error) {
+	if f, ok := s.tree.(fielder); ok && !isOCRKey(key) {
+		return f.TakesText(ctx, key)
+	}
+	return true, nil
+}

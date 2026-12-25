@@ -164,6 +164,12 @@ func checkFill(n Node) error {
 	return nil
 }
 
+// fielder is a Source that can tell a text field from an element that only has
+// the role of one: a <select> is a combobox too.
+type fielder interface {
+	TakesText(ctx context.Context, key string) (bool, error)
+}
+
 // clicker is a Source that clicks a node through the application's own
 // action, without the pointer. It answers an error when it cannot.
 type clicker interface {
@@ -290,6 +296,14 @@ func actWith(ctx context.Context, src Source, t *Table, op ActOp, direct func(n 
 		if op.Op == "fill" {
 			if err := checkFill(n); err != nil {
 				return Diff{}, err
+			}
+			if f, ok := src.(fielder); ok {
+				if takes, err := f.TakesText(ctx, n.Key); err != nil {
+					return Diff{}, err
+				} else if !takes {
+					return Diff{}, screen.Errf(screen.CodeUnsupported, "to pick from a list, click it, then use key Down and Return",
+						"%s %q takes no text", n.Role, n.Name)
+				}
 			}
 		}
 		if n.ActionOnly { // its coordinates are not reliable: no pointer input

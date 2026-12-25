@@ -348,6 +348,11 @@ func (s *cdpSource) read(ctx context.Context, target, typ string, boxes bool) (*
 // a DOM.getBoxModel for each node.
 const minBulk = 32
 
+// maxPerNode is the number of DOM nodes for each kept node above which the
+// snapshot costs more: it holds the whole DOM, hidden parts too. Measured on
+// pages of 40 to 1000 buttons with 0 to 10000 hidden elements.
+const maxPerNode = 4
+
 // glyphRoles are the nodes of plain text. DOM.getBoxModel rounds their box out
 // to whole pixels, a few pixels from the bulk one, so they are no
 // reference for the scale.
@@ -362,6 +367,13 @@ var glyphRoles = map[string]bool{"StaticText": true, "InlineTextBox": true, "Lis
 func (s *cdpSource) bulkBoxes(ctx context.Context, session string, f *frame) error {
 	if len(f.nodes) < minBulk {
 		return nil
+	}
+	var dom struct{ Nodes int }
+	if err := s.call(ctx, session, "Memory.getDOMCounters", nil, &dom); err != nil || dom.Nodes > maxPerNode*len(f.nodes) {
+		if err == nil || isProto(err) {
+			return nil
+		}
+		return err
 	}
 	var snap struct {
 		Documents []struct {
@@ -658,6 +670,39 @@ func (s *cdpSource) Reveal(ctx context.Context, k string) (Node, error) {
 	place(&n, c, ox, oy, root, se)
 	s.last[k] = n
 	return n, nil
+}
+
+// TakesText reports whether the node is a text field of the page or sits in
+// editable content.
+func (s *cdpSource) TakesText(ctx context.Context, k string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	se, backend, err := s.node(k)
+	if err != nil {
+		return false, err
+	}
+	var r struct {
+		Object struct {
+			ObjectID string `json:"objectId"`
+		} `json:"object"`
+	}
+	if err := s.call(ctx, se.id, "DOM.resolveNode", map[string]any{"backendNodeId": backend}, &r); err != nil {
+		return false, nodeErr(k, err)
+	}
+	defer s.call(ctx, se.id, "Runtime.releaseObject", map[string]any{"objectId": r.Object.ObjectID}, nil)
+	var res struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	if err := s.call(ctx, se.id, "Runtime.callFunctionOn", map[string]any{
+		"objectId":            r.Object.ObjectID,
+		"functionDeclaration": "function(){return this.isContentEditable||this.localName==='input'||this.localName==='textarea'}",
+		"returnByValue":       true,
+	}, &res); err != nil {
+		return false, nodeErr(k, err)
+	}
+	return res.Result.Value, nil
 }
 
 // HitTest checks that the element at the node's centre is the node or a

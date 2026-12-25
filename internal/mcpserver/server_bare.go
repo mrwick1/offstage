@@ -360,8 +360,14 @@ func normalizeBareResult(name string, result *mcp.CallToolResult) {
 // maxDiffLines is how many element lines of a page diff reach the agent.
 const maxDiffLines = 40
 
+// maxUrgentLines is how many urgent lines (see urgentLine) it gets past those.
+const maxUrgentLines = 20
+
 var (
-	diffLine    = regexp.MustCompile(`^\s*\*?\[e\d+\] `)
+	diffLine = regexp.MustCompile(`^\s*\*?\[e\d+\] `)
+	// urgentLine is a message, a dialog, the focus or a refused field: what an
+	// agent must see after an action, wherever it is on the page.
+	urgentLine  = regexp.MustCompile(`^\s*\*?\[e\d+\] (alert|alertdialog|dialog|status)\b|\((?:[^()]*, )?(focused|invalid)\b[^()]*\)$`)
 	moreRemoved = regexp.MustCompile(`… (\d+) more removed`)
 )
 
@@ -415,18 +421,22 @@ func briefReply(tool string, res *mcp.CallToolResult, fold bool) *mcp.CallToolRe
 	return &brief
 }
 
-// foldDiff keeps the first maxDiffLines element lines of a reply and counts
-// the rest, and gives the number of a long list of removed refs: a removed
+// foldDiff keeps the first maxDiffLines element lines of a reply, and the
+// urgent ones after them, and counts the rest. It also gives the number of a long list of removed refs: a removed
 // ref answers with a clear error when it is used.
 func foldDiff(text string) string {
 	var out []string
-	seen, at := 0, 0
+	seen, at, urgent, cut := 0, 0, 0, 0
 	for _, l := range strings.Split(text, "\n") {
 		if diffLine.MatchString(l) {
-			if seen++; seen > maxDiffLines {
+			if seen++; seen <= maxDiffLines {
+				at = len(out) + 1
+			} else if urgent < maxUrgentLines && urgentLine.MatchString(l) {
+				urgent++
+			} else {
+				cut++
 				continue
 			}
-			at = len(out) + 1
 		} else if list, ok := strings.CutPrefix(l, "removed: "); ok {
 			n := strings.Count(list, ",") + 1
 			if m := moreRemoved.FindStringSubmatch(list); m != nil {
@@ -439,8 +449,8 @@ func foldDiff(text string) string {
 		}
 		out = append(out, l)
 	}
-	if seen > maxDiffLines {
-		out = slices.Insert(out, at, fmt.Sprintf("… %d more lines: browser_find, or browser_snapshot for the whole outline", seen-maxDiffLines))
+	if cut > 0 {
+		out = slices.Insert(out, at, fmt.Sprintf("… %d more lines: browser_find, or browser_snapshot for the whole outline", cut))
 	}
 	return strings.Join(out, "\n")
 }

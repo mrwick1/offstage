@@ -33,12 +33,17 @@ func livePage() string {
 
 func liveSource(t testing.TB) *cdpSource {
 	t.Helper()
+	return sourceOf(t, livePage())
+}
+
+func sourceOf(t testing.TB, page string) *cdpSource {
+	t.Helper()
 	b, err := headless.Start(context.Background(), headless.Options{})
 	if err != nil {
 		t.Skip("no Chrome on this machine: " + err.Error())
 	}
 	t.Cleanup(func() { b.Close() })
-	if err := b.Navigate(context.Background(), "data:text/html,"+url.PathEscape(livePage())); err != nil {
+	if err := b.Navigate(context.Background(), "data:text/html,"+url.PathEscape(page)); err != nil {
 		t.Fatal(err)
 	}
 	src, err := NewCDP(context.Background(), b.Port())
@@ -129,6 +134,36 @@ func BenchmarkCDPNodes(b *testing.B) {
 	for b.Loop() {
 		if _, err := s.Nodes(context.Background()); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// A page with few controls in a large hidden DOM must not pay for a snapshot
+// of all of it.
+func TestCDPNoBulkOnLargeHiddenDOM(t *testing.T) {
+	ctx := context.Background()
+	for hidden, want := range map[int]bool{0: true, 5000: false} {
+		s := sourceOf(t, fmt.Sprintf(`<body><script>for(let i=0;i<60;i++)document.body.append(Object.assign(document.createElement("button"),{textContent:i}));
+let d=document.createElement("div");d.hidden=true;for(let i=0;i<%d;i++)d.append(document.createElement("span"));document.body.append(d)</script>`, hidden))
+		nodes, err := s.Nodes(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &frame{}
+		for _, n := range nodes {
+			_, id, _ := s.node(n.Key)
+			f.nodes, f.backend = append(f.nodes, n), append(f.backend, id)
+		}
+		f.boxes = make([]*[4]float64, len(f.nodes))
+		if err := s.bulkBoxes(ctx, s.sessions[target(nodes[0].Key)].id, f); err != nil {
+			t.Fatal(err)
+		}
+		bulk := false
+		for _, b := range f.boxes {
+			bulk = bulk || b != nil
+		}
+		if bulk != want {
+			t.Errorf("%d hidden elements: bulk read %v, want %v", hidden, bulk, want)
 		}
 	}
 }

@@ -385,6 +385,18 @@ func (s *atspiSource) Click(ctx context.Context, key string) error {
 	return s.t.DoAction(ctx, o.Bus, o.Path, i)
 }
 
+// TakesText reports whether the node is an editable text. A GTK combo box is
+// not: the entry inside it is a node of its own.
+func (s *atspiSource) TakesText(_ context.Context, key string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o, err := s.known(key)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(o.States, "editable") || (o.NoStates && atspiRoles[o.Role] == "textbox"), nil
+}
+
 // Insert inserts text into the node through EditableText, without focus or keys.
 func (s *atspiSource) Insert(ctx context.Context, key, text string) error {
 	s.mu.Lock()

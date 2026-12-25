@@ -126,3 +126,25 @@ func TestFoldDiff(t *testing.T) {
 		t.Errorf("a short diff changed: %q", foldDiff(short))
 	}
 }
+
+// An error at the end of a long diff is why the agent reads it.
+func TestFoldDiffKeepsUrgentLines(t *testing.T) {
+	lines := []string{"ok (3 ms)"}
+	for i := range 60 {
+		lines = append(lines, fmt.Sprintf(`*[e%d] link "Row %d"`, i+10, i))
+	}
+	urgent := []string{`*[e90] textbox "Card" (invalid)`, `  *[e91] dialog "Payment"`, `*[e92] alert "Card declined"`, `*[e93] textbox "Code" (required, focused)`}
+	lines = append(append(lines, urgent...), `*[e94] button "status (focused) help"`, "doc: d1 rev 2")
+	want := append(append([]string{}, lines[:41]...), "… 21 more lines: browser_find, or browser_snapshot for the whole outline")
+	want = append(append(want, urgent...), "doc: d1 rev 2")
+	if got := foldDiff(strings.Join(lines, "\n")); got != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s", got)
+	}
+	flood := lines[:41]
+	for i := range 100 {
+		flood = append(flood, fmt.Sprintf(`*[e%d] alert "No %d"`, i+200, i))
+	}
+	if got := strings.Split(foldDiff(strings.Join(flood, "\n")), "\n"); len(got) != 1+maxDiffLines+1+maxUrgentLines {
+		t.Errorf("%d lines for 100 alerts", len(got))
+	}
+}
