@@ -191,6 +191,36 @@ expect name="shipping:New street 1" visible`}))
 	}
 }
 
+// A <select> has the role of a text field with suggestions, but no text to replace.
+func TestFillOnChromeFields(t *testing.T) {
+	requireChrome(t)
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "text/html")
+		w.Write([]byte(`<!doctype html><label>Country <select><option>Austria<option>Canada</select></label>
+<input aria-label=City role=combobox value=old><input aria-label=Count type=number value=1><div contenteditable role=textbox aria-label=Note>old</div>`))
+	}))
+	t.Cleanup(web.Close)
+	cfg := config.Default()
+	cfg.Tools = "all"
+	s := newServer(cfg)
+	cs := connectServer(t, s)
+	rec := createHeadlessScreen(t, cs)
+	openNativeTestPage(t, s, rec, web.URL)
+	run := func(steps string) *mcp.CallToolResult {
+		return hcall(t, cs, "steps", map[string]any{"screen": rec.Name, "steps": steps})
+	}
+	if res := run(`fill name="Country" "Canada"`); !res.IsError || !strings.Contains(text(res), "takes no text") {
+		t.Errorf("select: %s", text(res))
+	}
+	if res := run("click name=\"Country\"\nkey Down\nkey Return\nexpect name=\"Country\" value=\"Canada\""); res.IsError {
+		t.Errorf("the hint does not work: %s", text(res))
+	}
+	if res := run("fill name=\"City\" \"Rome\"\nexpect name=\"City\" value=\"Rome\"\nfill name=\"Count\" \"42\"\nexpect name=\"Count\" value=\"42\"\nfill name=\"Note\" \"new\"\nexpect name=\"Note\" value=\"new\""); res.IsError {
+		t.Errorf("text fields: %s", text(res))
+	}
+}
+
 func connectServer(t *testing.T, s *Server) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()

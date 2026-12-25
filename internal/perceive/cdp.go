@@ -660,6 +660,39 @@ func (s *cdpSource) Reveal(ctx context.Context, k string) (Node, error) {
 	return n, nil
 }
 
+// TakesText reports whether the node is a text field of the page or sits in
+// editable content.
+func (s *cdpSource) TakesText(ctx context.Context, k string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	se, backend, err := s.node(k)
+	if err != nil {
+		return false, err
+	}
+	var r struct {
+		Object struct {
+			ObjectID string `json:"objectId"`
+		} `json:"object"`
+	}
+	if err := s.call(ctx, se.id, "DOM.resolveNode", map[string]any{"backendNodeId": backend}, &r); err != nil {
+		return false, nodeErr(k, err)
+	}
+	defer s.call(ctx, se.id, "Runtime.releaseObject", map[string]any{"objectId": r.Object.ObjectID}, nil)
+	var res struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	if err := s.call(ctx, se.id, "Runtime.callFunctionOn", map[string]any{
+		"objectId":            r.Object.ObjectID,
+		"functionDeclaration": "function(){return this.isContentEditable||this.localName==='input'||this.localName==='textarea'}",
+		"returnByValue":       true,
+	}, &res); err != nil {
+		return false, nodeErr(k, err)
+	}
+	return res.Result.Value, nil
+}
+
 // HitTest checks that the element at the node's centre is the node or a
 // descendant of it, so that a dialog over the node never takes the click.
 // A CDP error reply skips the check: it must not block the act.
