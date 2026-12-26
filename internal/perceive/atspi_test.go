@@ -1,9 +1,14 @@
 package perceive
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"slices"
 	"strings"
@@ -663,5 +668,84 @@ func TestActClickTextboxUsesPointer(t *testing.T) {
 	out, in, err := actClick(t, f, "click")
 	if err != nil || strings.Contains(out, "path=") || len(in.calls) == 0 || len(f.actions) != 0 {
 		t.Fatalf("err %v, out %q, pointer %v, DoAction %v; want the pointer", err, out, in.calls, f.actions)
+	}
+}
+
+// libreOfficeConn connects to a fake application that dies, as LibreOffice
+// does, when a client reads the Locale of its panel. Properties.GetAll reads
+// every property, so it includes Locale.
+func libreOfficeConn(t *testing.T) *dbus.Conn {
+	t.Helper()
+	client, app := net.Pipe()
+	go func() {
+		defer app.Close()
+		in := bufio.NewReader(app)
+		for _, answer := range []string{"REJECTED EXTERNAL\r\n", "OK 0123456789abcdef0123456789abcdef\r\n", ""} {
+			if _, err := in.ReadString('\n'); err != nil {
+				return
+			}
+			if _, err := io.WriteString(app, answer); err != nil {
+				return
+			}
+		}
+		for serial := uint32(1); ; serial++ {
+			m, err := dbus.DecodeMessage(in)
+			if err != nil {
+				return
+			}
+			var body any
+			switch member := m.Headers[dbus.FieldMember].Value().(string); member {
+			case "GetRoleName":
+				body = "panel"
+			case "GetState":
+				body = []uint32{1 << 25, 0} // showing
+			case "GetExtents":
+				body = struct{ X, Y, W, H int32 }{1, 2, 3, 4}
+			case "GetChildren":
+				body = []atspiRef{{":1.0", "/child"}}
+			case "Get":
+				prop := m.Body[1].(string)
+				if prop == "Locale" {
+					return
+				}
+				body = dbus.MakeVariant("the " + prop)
+			default: // GetAll
+				return
+			}
+			r := &dbus.Message{Type: dbus.TypeMethodReply, Body: []any{body}, Headers: map[dbus.HeaderField]dbus.Variant{
+				dbus.FieldReplySerial: dbus.MakeVariant(m.Serial()),
+				dbus.FieldSignature:   dbus.MakeVariant(dbus.SignatureOf(body)),
+			}}
+			var out bytes.Buffer
+			if err := r.EncodeTo(&out, binary.LittleEndian); err != nil {
+				t.Error(err)
+				return
+			}
+			binary.LittleEndian.PutUint32(out.Bytes()[8:], serial) // godbus has no setter
+			if _, err := app.Write(out.Bytes()); err != nil {
+				return
+			}
+		}
+	}()
+	conn, err := dbus.NewConn(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.Auth(nil); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+// TestReadSkipsLocale: a read of the Locale property ends LibreOffice.
+func TestReadSkipsLocale(t *testing.T) {
+	d := &dbusTree{conn: libreOfficeConn(t)}
+	o, kids, err := d.read(context.Background(), atspiRef{":1.0", "/panel"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Role != "panel" || o.Name != "the Name" || o.Desc != "the Description" || o.Extents != [4]int{1, 2, 3, 4} || len(kids) != 1 {
+		t.Errorf("read = %+v, kids %v", o, kids)
 	}
 }
