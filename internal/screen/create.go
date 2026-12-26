@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -117,6 +118,7 @@ func Create(c *Ctx, opts CreateOptions) (*registry.Screen, error) {
 	// the probe would then bless a screen no application can use a GPU on.
 	// A GPU renderer that fails is retried in software and remembered; a
 	// remembered software renderer that fails is forgotten.
+	defer holdDefaultSocket()()
 	var cl *wl.Client
 	candidates := rendererCandidates(cfg.Renderer)
 	for i, renderer := range candidates {
@@ -236,6 +238,20 @@ func checkFree(c *Ctx, opts CreateOptions) error {
 		}
 	}
 	return nil
+}
+
+// holdDefaultSocket keeps cage off the socket name wayland-0 until release.
+// Cage takes the first free name, and a client without WAYLAND_DISPLAY
+// connects to wayland-0: an application that offstage did not launch would
+// open in the agent's screen. Cage skips a name whose lock file is locked.
+// When a compositor already has the name, there is nothing to hold.
+func holdDefaultSocket() (release func()) {
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+		if release, err := lock.File(filepath.Join(dir, "wayland-0.lock"), 0); err == nil {
+			return release
+		}
+	}
+	return func() {}
 }
 
 // startCage launches cage on the headless backend in the screen's scope,
