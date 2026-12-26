@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hexadecimil/offstage/internal/lock"
 	"github.com/hexadecimil/offstage/internal/registry"
 )
 
@@ -68,6 +69,25 @@ func TestStartCageNeedsRuntimeDir(t *testing.T) {
 	if !errors.As(err, &e) || e.Code != CodeCageFailed {
 		t.Fatalf("got %v, want code %s", err, CodeCageFailed)
 	}
+}
+
+// Cage takes the first socket name whose lock file it can lock. While a
+// screen starts, that must not be wayland-0, the default of every client.
+func TestHoldDefaultSocket(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	path := filepath.Join(dir, "wayland-0.lock")
+	release := holdDefaultSocket()
+	if _, err := lock.File(path, 0); !errors.Is(err, lock.ErrBusy) {
+		t.Fatalf("wayland-0 is free while a screen starts: %v", err)
+	}
+	holdDefaultSocket()() // a name that is already taken is left alone
+	release()
+	free, err := lock.File(path, 0)
+	if err != nil {
+		t.Fatalf("wayland-0 stays locked after the start: %v", err)
+	}
+	free()
 }
 
 // A cold GPU can hold cage in EGL setup for several seconds (OFS-72). The
