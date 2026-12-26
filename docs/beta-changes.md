@@ -6,6 +6,23 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.16 (2026-12-26)
+
+- Chrome pages, Linux and Windows: `act` with `click`, `double_click`,
+  `open` or `key` ends its wait early when the page has no work left. A
+  click that changes nothing takes about half the time: 1319 ms to 513 ms
+  on Linux, 1431 ms to 607 ms on Windows. Retest: click a control that
+  changes nothing, and run a long `steps` script.
+- `act` now sees more late changes after a click that moves the focus, such
+  as a `fetch` or a timer that ends 450 ms later. Retest: click a button
+  that loads data, and check that the reply shows the result.
+- A click can take longer, up to about 1.2 s, on a page that animates from
+  script or sends requests all the time.
+- Known limit: when the focus does not move, `act` can miss a late change
+  that comes only from IndexedDB, BroadcastChannel, WebCrypto or
+  `AbortSignal.timeout`. Use `wait` or `expect` there.
+- Bare stays at v0.1.51.
+
 ## v0.11.5-beta.15 (2026-12-26)
 
 - Bare v0.1.51 rolls out with this build (Linux and Windows). It brings
