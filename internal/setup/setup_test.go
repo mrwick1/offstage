@@ -2,7 +2,10 @@ package setup
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -96,5 +99,34 @@ func TestNotifydUnitExecStart(t *testing.T) {
 	got := string(notifydUnit(`/opt/my bin/100%/offstage`))
 	if !strings.Contains(got, `ExecStart="/opt/my bin/100%%/offstage" notifyd`+"\n") {
 		t.Fatalf("unit:\n%s", got)
+	}
+}
+
+// Ubuntu 26.04 ships Cage 0.2.1, which starts but lacks a protocol offstage needs.
+func TestCageCheck(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cage runs on Linux only")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	if _, err := CageCheck(); err == nil || !strings.Contains(err.Error(), CageHint) {
+		t.Errorf("no cage: got %v, want the hint", err)
+	}
+	for out, ok := range map[string]bool{
+		"Cage version 0.2.1":                         false,
+		"Cage version 0.3.0":                         true,
+		"Cage version 0.3.1-b7b774a (branch 'HEAD')": true,
+		"Cage version 0.10.0":                        true,
+		"Cage version 1.0.0":                         true,
+		"Cage version b7b774a":                       true,
+	} {
+		script := "#!/bin/sh\necho \"" + out + "\"\n"
+		if err := os.WriteFile(filepath.Join(dir, "cage"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := CageCheck()
+		if (err == nil) != ok || (err != nil && !strings.Contains(err.Error(), CageHint)) {
+			t.Errorf("%q: got %v, want ok=%v with the hint on failure", out, err, ok)
+		}
 	}
 }
