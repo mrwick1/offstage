@@ -6,6 +6,18 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.18 (2026-12-27)
+
+- Ubuntu 26.04 and Debian 13: the release brings its own Cage again. The
+  packages of these systems are too old for offstage. Retest: rerun the
+  installer, then create a screen.
+- `doctor` and `setup` now report a Cage older than 0.3.0 and say what to do.
+  Before, `doctor` said ok and `screen_create` failed.
+- Linux without another Wayland compositor: an application that offstage did
+  not launch no longer opens in the agent screen. Retest: open an agent
+  screen, then start a GTK application from another tool.
+- Bare stays at v0.1.51.
+
 ## v0.11.5-beta.17 (2026-12-26)
 
 - Linux: `snapshot`, `find` and `steps` no longer end LibreOffice Calc.
