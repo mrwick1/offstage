@@ -636,29 +636,41 @@ func (d *dbusTree) start(ctx context.Context, bus, path, method string, args ...
 	return d.conn.Object(bus, dbus.ObjectPath(path)).GoWithContext(ctx, method, 0, make(chan *dbus.Call, 1), args...), cancel
 }
 
-// read reads one object and lists its children. It sends the five reads
+// read reads one object and lists its children. It sends the six reads
 // together: the application answers them in order, and the bus carries the
-// next request while it works on the last.
+// next request while it works on the last. It does not use GetAll for the
+// properties: that also reads Locale, which aborts LibreOffice.
 func (d *dbusTree) read(ctx context.Context, r atspiRef, pid int) (accessible, []atspiRef, error) {
 	const acc = "org.a11y.atspi.Accessible"
+	const get = "org.freedesktop.DBus.Properties.Get"
 	bus, path := r.Bus, string(r.Path)
 	o := accessible{Bus: bus, Path: path, PID: pid}
 	role, c1 := d.start(ctx, bus, path, acc+".GetRoleName")
-	props, c2 := d.start(ctx, bus, path, "org.freedesktop.DBus.Properties.GetAll", acc)
-	state, c3 := d.start(ctx, bus, path, acc+".GetState")
-	ext, c4 := d.start(ctx, bus, path, "org.a11y.atspi.Component.GetExtents", uint32(coordWindow))
-	kids, c5 := d.start(ctx, bus, path, acc+".GetChildren")
-	defer func() { c1(); c2(); c3(); c4(); c5() }()
-	for _, c := range []*dbus.Call{role, props, state, ext, kids} {
+	name, c2 := d.start(ctx, bus, path, get, acc, "Name")
+	desc, c3 := d.start(ctx, bus, path, get, acc, "Description")
+	state, c4 := d.start(ctx, bus, path, acc+".GetState")
+	ext, c5 := d.start(ctx, bus, path, "org.a11y.atspi.Component.GetExtents", uint32(coordWindow))
+	kids, c6 := d.start(ctx, bus, path, acc+".GetChildren")
+	defer func() {
+		c1()
+		c2()
+		c3()
+		c4()
+		c5()
+		c6()
+	}()
+	for _, c := range []*dbus.Call{role, name, desc, state, ext, kids} {
 		<-c.Done
 	}
 	if err := role.Store(&o.Role); err != nil {
 		return o, nil, err
 	}
-	var pv map[string]dbus.Variant
-	if props.Store(&pv) == nil {
-		o.Name, _ = pv["Name"].Value().(string)
-		o.Desc, _ = pv["Description"].Value().(string)
+	var v dbus.Variant
+	if name.Store(&v) == nil {
+		o.Name, _ = v.Value().(string)
+	}
+	if desc.Store(&v) == nil {
+		o.Desc, _ = v.Value().(string)
 	}
 	var st []uint32
 	if state.Store(&st) != nil {
