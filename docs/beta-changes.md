@@ -6,6 +6,29 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.15 (2026-12-26)
+
+- Bare v0.1.51 rolls out with this build (Linux and Windows). It brings
+  these Bare fixes since v0.1.50:
+  - OFS-147: a click on a drawn radio or checkbox that calls `click()` on a
+    hidden input now selects it in a headless session. Retest: select a
+    Base UI radio.
+  - OFS-148: `isolation: isolate` makes a stacking context, so a child with
+    a negative `z-index` stays visible.
+  - OFS-149: a video with no frame shows its poster image.
+  - OFS-151: `fetch()` of a `text/event-stream` reply resolves when the
+    headers arrive, and `response.body` gives each chunk as it comes.
+    Other content types still wait for the whole body. Retest: open the
+    document lists of a Sanity Studio.
+  - OFS-152: SVG `width` and `height` attributes accept CSS units such as
+    `1em`, so icons with these attributes show.
+  - OFS-153: `grid-gap`, `grid-row-gap` and `grid-column-gap` work as
+    `gap`, `row-gap` and `column-gap`.
+  - OFS-154: an unchecked Material checkbox shows no tick. Rules such as
+    `A ~ B C` and `A + B C` now apply.
+  - OFS-155: the Google sign-in page loads without the "Error: int32"
+    script error.
+
 ## v0.11.5-beta.14 (2026-12-25)
 
 - Windows: screenshots of a headed `windows-chrome` screen no longer wait
