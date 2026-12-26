@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hexadecimil/offstage/internal/registry"
+	"github.com/hexadecimil/offstage/internal/setup"
 	"github.com/hexadecimil/offstage/internal/wl"
 )
 
@@ -43,7 +44,7 @@ func Open(rec *registry.Screen) (*wl.Client, error) {
 	}
 	if missing := cl.Missing(); len(missing) > 0 {
 		cl.Close()
-		return nil, errf(CodeCage, "a newer cage is needed", "cage lacks %s", strings.Join(missing, ", "))
+		return nil, errf(CodeCage, setup.CageHint, "cage lacks %s", strings.Join(missing, ", "))
 	}
 	name := rec.Name
 	cl.Glide = func() time.Duration {

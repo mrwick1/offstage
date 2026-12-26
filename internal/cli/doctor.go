@@ -139,10 +139,8 @@ func runDoctor(e *Env) int {
 			add(bin, "ok", p)
 		}
 	}
-	if cage, err := setup.CageExecutable(); err != nil {
+	if cage, err := setup.CageCheck(); err != nil {
 		add("cage", "fail", err.Error())
-	} else if out, err := exec.Command(cage, "-v").CombinedOutput(); err != nil {
-		add("cage", "fail", cage+" could not start: "+strings.TrimSpace(string(out)))
 	} else {
 		add("cage", "ok", cage)
 	}

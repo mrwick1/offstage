@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/hexadecimil/offstage/contrib"
@@ -45,6 +47,40 @@ func CageExecutable() (string, error) {
 		}
 	}
 	return exec.LookPath("cage")
+}
+
+// CageHint says how to get a Cage that works.
+const CageHint = "offstage needs Cage 0.3.0 or newer. The cage packages of Ubuntu 26.04 and Debian 13 are older: there, rerun the offstage installer, which brings its own Cage"
+
+var cageVersion = regexp.MustCompile(`version v?(\d+)\.(\d+)`)
+
+// cageTooOld reads the output of cage -v. Cage 0.3.0 is the first with
+// wlr-foreign-toplevel-management. An unknown version counts as new.
+func cageTooOld(out string) bool {
+	m := cageVersion.FindStringSubmatch(out)
+	if m == nil {
+		return false
+	}
+	minor, _ := strconv.Atoi(m[2])
+	return m[1] == "0" && minor < 3
+}
+
+// CageCheck returns the Cage in use, or an error when it is missing, does
+// not start or is too old for offstage.
+func CageCheck() (string, error) {
+	cage, err := CageExecutable()
+	if err != nil {
+		return "", fmt.Errorf("%w. %s", err, CageHint)
+	}
+	out, err := exec.Command(cage, "-v").CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		return "", fmt.Errorf("%s could not start: %s", cage, text)
+	}
+	if cageTooOld(text) {
+		return "", fmt.Errorf("%s is too old (%s). %s", cage, text, CageHint)
+	}
+	return cage, nil
 }
 
 // Package is one package offstage needs. Binary in PATH, or File on disk
@@ -99,6 +135,8 @@ func Missing() []string {
 		var err error
 		if p.File != "" {
 			_, err = os.Stat(p.File)
+		} else if p.Binary == "cage" {
+			_, err = CageExecutable() // an install can bring its own
 		} else {
 			_, err = exec.LookPath(p.Binary)
 		}
@@ -151,7 +189,8 @@ func ManualCommand(pkgs []string) string {
 func Run() (Report, error) {
 	rep := Report{Missing: Missing(), Method: "none"}
 	if len(rep.Missing) == 0 {
-		return rep, nil
+		_, err := CageCheck()
+		return rep, err
 	}
 	pm, err := InstallArgv(exec.LookPath, rep.Missing)
 	if err != nil {
@@ -195,7 +234,8 @@ func Run() (Report, error) {
 			rep.Installed = diff(rep.Missing, still)
 			return rep, fmt.Errorf("%s ran but %s still missing", a.method, strings.Join(still, ", "))
 		}
-		return rep, nil
+		_, err := CageCheck()
+		return rep, err
 	}
 	rep.Manual = ManualCommand(rep.Missing)
 	if last == nil {

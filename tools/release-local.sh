@@ -31,6 +31,12 @@ if [[ $tag != *-* ]] && ! $dry && ! $candidate; then
     exit 2
 fi
 
+# Without them, an install on Ubuntu 26.04 or Debian 13 falls back to a distribution Cage that is too old.
+if ! $dry && [[ -z ${OFFSTAGE_APT_CAGE_DIST:-} ]]; then
+    echo 'release-local: set OFFSTAGE_APT_CAGE_DIST to the Cage builds; they can come from the last release that has them' >&2
+    exit 1
+fi
+
 cd "$(git rev-parse --show-toplevel)"
 [[ -z $(git status --porcelain) ]] || { echo 'release-local: the tree is not clean' >&2; exit 1; }
 [[ $(git rev-parse HEAD) == "$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)" ]] \
