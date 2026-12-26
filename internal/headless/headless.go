@@ -137,7 +137,8 @@ func Start(ctx context.Context, o Options) (*Browser, error) {
 	if o.Headed {
 		b.pid, b.stop, err = startHeaded(args, b.exited)
 	} else {
-		cmd := exec.Command(args[0], append([]string{"--headless=new"}, args[1:]...)...)
+		// Without a GPU, Chrome 159 gives no WebGL unless software rendering is allowed.
+		cmd := exec.Command(args[0], append([]string{"--headless=new", "--enable-unsafe-swiftshader"}, args[1:]...)...)
 		proc.Detach(cmd)
 		if err = cmd.Start(); err == nil {
 			b.pid = cmd.Process.Pid
