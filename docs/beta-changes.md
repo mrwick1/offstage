@@ -6,6 +6,16 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.17 (2026-12-26)
+
+- Linux: `snapshot`, `find` and `steps` no longer end LibreOffice Calc.
+  offstage read a property that makes LibreOffice abort, and it did not need
+  that property. Retest: open a spreadsheet in an agent screen, take two
+  snapshots, and check that the window stays open.
+- Known limit: the snapshot shows the sheet as one table and does not list
+  its cells. Use `click` and `key` to work in cells.
+- Bare stays at v0.1.51.
+
 ## v0.11.5-beta.16 (2026-12-26)
 
 - Chrome pages, Linux and Windows: `act` with `click`, `double_click`,
