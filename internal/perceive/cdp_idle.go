@@ -30,11 +30,15 @@ var inputEvents = map[string]string{"click": "click", "double_click": "dblclick"
 type traceEvent struct {
 	Name string
 	PID  int
+	TID  int
 	Args struct {
 		Data struct {
 			Type       string
 			Frame      string
+			ID         int // of a frame or idle callback
 			TimerID    int
+			TaskID     int
+			Delay      float64
 			Timeout    float64
 			SingleShot bool
 		}
@@ -135,19 +139,23 @@ func (s *cdpSource) WatchIdle(ctx context.Context, op string) func(context.Conte
 // idleAfter reports whether the trace holds the input event and no work that
 // can still change the page within settleFirstQuiet. Any request, navigation,
 // WebSocket or worker message, or animation counts as pending, also a
-// finished one. Not visible in a trace, so not seen here: a pending
-// IndexedDB, BroadcastChannel or WebCrypto call.
+// finished one. So does an animation loop: its next frame can change the page.
+// Not visible in a trace, so not seen here: a pending IndexedDB,
+// BroadcastChannel or WebCrypto call, or an AbortSignal.timeout.
 func idleAfter(events []traceEvent, input string) bool {
-	type timer struct {
-		pid, id int
-		frame   string
+	// The end of a callback that was requested before the trace must not hide a
+	// new one, so each is known by its id and not only counted.
+	type callback struct {
+		kind         string
+		pid, tid, id int
+		frame        string
 	}
 	seen := false
-	timers := map[timer]bool{}
-	frames, idles := 0, 0 // callbacks requested and not yet run
+	open := map[callback]bool{} // requested and not yet run
+	longest := float64(settleFirstQuiet.Milliseconds())
 	for _, e := range events {
 		d := e.Args.Data
-		id := timer{e.PID, d.TimerID, d.Frame}
+		key := func(kind string, id int) callback { return callback{kind, e.PID, e.TID, id, d.Frame} }
 		switch e.Name {
 		case "EventDispatch":
 			seen = seen || d.Type == input
@@ -155,20 +163,26 @@ func idleAfter(events []traceEvent, input string) bool {
 			"FrameStartedLoading", "BeginNavigation", "NavigationRequest":
 			return false
 		case "TimerInstall":
-			if !d.SingleShot || d.Timeout <= float64(settleFirstQuiet.Milliseconds()) {
-				timers[id] = true
+			if !d.SingleShot || d.Timeout <= longest {
+				open[key("timer", d.TimerID)] = true
 			}
 		case "TimerFire", "TimerRemove":
-			delete(timers, id)
+			delete(open, key("timer", d.TimerID))
+		case "SchedulePostTaskCallback":
+			if d.Delay <= longest {
+				open[key("task", d.TaskID)] = true
+			}
+		case "RunPostTaskCallback", "AbortPostTaskCallback":
+			delete(open, key("task", d.TaskID))
 		case "RequestAnimationFrame":
-			frames++
+			open[key("frame", d.ID)] = true
 		case "FireAnimationFrame", "CancelAnimationFrame":
-			frames--
+			delete(open, key("frame", d.ID))
 		case "RequestIdleCallback":
-			idles++
+			open[key("idle", d.ID)] = true
 		case "FireIdleCallback", "CancelIdleCallback":
-			idles--
+			delete(open, key("idle", d.ID))
 		}
 	}
-	return seen && len(timers) == 0 && frames <= 0 && idles <= 0
+	return seen && len(open) == 0
 }

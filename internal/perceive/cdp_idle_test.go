@@ -33,6 +33,13 @@ func TestIdleAfter(t *testing.T) {
 		{"a request", click + `,{"name":"ResourceSendRequest","args":{"data":{}}}`, false},
 		{"a frame callback waits", click + `,{"name":"RequestAnimationFrame","args":{"data":{"id":1}}}`, false},
 		{"a frame callback ran", click + `,{"name":"RequestAnimationFrame","args":{}},{"name":"FireAnimationFrame","args":{}}`, true},
+		{"a frame callback replaces one from before the trace", click + `,{"name":"CancelAnimationFrame","args":{"data":{"id":1}}},{"name":"RequestAnimationFrame","args":{"data":{"id":2}}}`, false},
+		{"an idle callback replaces one from before the trace", click + `,{"name":"CancelIdleCallback","args":{"data":{"id":1}}},{"name":"RequestIdleCallback","args":{"data":{"id":2}}}`, false},
+		{"a frame callback and an idle callback share an id", click + `,{"name":"RequestAnimationFrame","args":{"data":{"id":1}}},{"name":"FireIdleCallback","args":{"data":{"id":1}}}`, false},
+		{"a delayed task waits", click + `,{"name":"SchedulePostTaskCallback","args":{"data":{"taskId":0,"delay":450}}}`, false},
+		{"a delayed task ran", click + `,{"name":"SchedulePostTaskCallback","args":{"data":{"taskId":0,"delay":9}}},{"name":"RunPostTaskCallback","args":{"data":{"taskId":0}}}`, true},
+		{"a delayed task was aborted", click + `,{"name":"SchedulePostTaskCallback","args":{"data":{"taskId":0,"delay":450}}},{"name":"AbortPostTaskCallback","args":{"data":{"taskId":0}}}`, true},
+		{"the frame callback of another worker ran", click + `,{"name":"RequestAnimationFrame","tid":1,"args":{"data":{"id":1}}},{"name":"FireAnimationFrame","tid":2,"args":{"data":{"id":1}}}`, false},
 		{"args of another shape", click + `,{"name":"NavigationRequest","args":{"data":"x"}}`, false},
 	} {
 		var raw []json.RawMessage
@@ -63,11 +70,15 @@ func lateServer(t *testing.T) string {
 <script>const add=()=>{const b=document.createElement('button');b.textContent='Late';document.body.append(b)};
 const W=new WebSocket('ws://'+location.host+'/ws');W.onmessage=add;
 const K=new Worker(URL.createObjectURL(new Blob(['onmessage=()=>{const e=Date.now()+450;while(Date.now()<e);postMessage(1)}'])));K.onmessage=add;
-x.ontransitionend=add</script>
+x.ontransitionend=add;
+let loop;const spin=()=>{cancelAnimationFrame(loop);const e=performance.now()+450;const f=()=>{performance.now()<e?requestAnimationFrame(f):add()};requestAnimationFrame(f)};
+if(location.hash==='#animation'){const f=()=>{loop=requestAnimationFrame(f)};f()}
+onload=()=>[...document.querySelectorAll('button')].find(b=>'#'+b.textContent===location.hash)?.focus()</script>
 <button>nothing</button><button onclick="add()">now</button><button onclick="1+1">script</button><button onclick="setTimeout(add,450)">timer</button>
 <button onclick="setTimeout(()=>setTimeout(add,250),150)">chain</button>
 <button onclick="fetch('/slow').then(add)">fetch</button><button onclick="W.send('a')">socket</button>
 <button onclick="K.postMessage(1)">worker</button><button onclick="x.style.opacity=0">transition</button>
+<button onclick="scheduler.postTask(add,{delay:450})">task</button><button onclick="spin()">animation</button>
 <button onclick="location.href='/slow'">navigate</button><form action=/slow><button>submit</button></form>`)
 		case "/ws":
 			c, err := websocket.Accept(w, r, nil)
@@ -102,8 +113,14 @@ func TestActSeesLateChanges(t *testing.T) {
 	defer b.Close()
 	url := lateServer(t)
 	quick := map[string]bool{"nothing": true, "script": true}
-	for _, name := range []string{"nothing", "script", "timer", "chain", "fetch", "socket", "worker", "transition", "navigate", "submit", "nothing"} {
-		if err := b.Navigate(ctx, url); err != nil {
+	// The page gives these the focus, so that the click does not move it.
+	focused := map[string]bool{"task": true, "animation": true}
+	for i, name := range []string{"nothing", "script", "timer", "chain", "fetch", "socket", "worker", "transition", "task", "animation", "navigate", "submit", "nothing"} {
+		page := fmt.Sprintf("%s/?%d", url, i)
+		if focused[name] {
+			page += "#" + name
+		}
+		if err := b.Navigate(ctx, page); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(200 * time.Millisecond) // the socket and the worker start
