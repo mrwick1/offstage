@@ -6,6 +6,16 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.19 (2026-12-29)
+
+- macOS: the plugin, the installer and the updater work on Macs with Apple
+  silicon. The agent gets the headless Bare browser through the `browser_*`
+  tools. Screens and native apps are not available there. Read
+  [beta-macos.md](beta-macos.md). Retest: install the plugin on a Mac and open
+  a site.
+- Bare is now v0.1.53. It draws text, web fonts, shadows and pictures much
+  closer to Chrome. Retest: the pages that looked wrong before.
+
 ## v0.11.5-beta.18 (2026-12-27)
 
 - Ubuntu 26.04 and Debian 13: the release brings its own Cage again. The
