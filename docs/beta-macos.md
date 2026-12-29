@@ -24,6 +24,9 @@ claude plugin install offstage@offstage-mrwick1
 
 Start Claude Code again. The first start downloads offstage and Bare (about
 100 MB), checks their SHA-256 and puts them in `~/.local/bin`.
+Claude Code waits 30 seconds for it. On a slow connection it shows that
+offstage failed to connect, but the download continues. Wait until
+`~/.local/bin/offstage version` works, then reconnect offstage with `/mcp`.
 
 For another agent, run the installer. It registers offstage with the agents
 that it finds, or with the ones that you name:

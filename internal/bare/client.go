@@ -20,8 +20,19 @@ func Find() (string, error) {
 	if runtime.GOOS == "windows" {
 		suffix = ".exe"
 	}
+	return find(filepath.Dir(Self()), suffix, os.Getenv("PATH"))
+}
+
+// Self returns the file of the running program, or "" when the system does not tell.
+// macOS gives the path that started it, which is the installer's symlink outside the payload.
+func Self() string {
 	exe, _ := os.Executable()
-	return find(filepath.Dir(exe), suffix, os.Getenv("PATH"))
+	if runtime.GOOS == "darwin" {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			return real
+		}
+	}
+	return exe
 }
 
 func find(installed, suffix, path string) (string, error) {

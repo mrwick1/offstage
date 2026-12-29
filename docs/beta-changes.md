@@ -6,6 +6,16 @@ their agents read it after an update. "Retest" names what to try again.
 Each build is a GitHub pre-release with the same name. The plugin from the
 `beta` branch pins the newest build.
 
+## v0.11.5-beta.20 (2026-12-29)
+
+- macOS: offstage finds the Bare that the installer put beside it. In beta.19
+  it stopped at the start with "Bare is required". Retest: install the plugin
+  on a Mac and open a site.
+- The installer goes to the next server address after some seconds when one
+  does not answer. Before, a download could stand still for minutes. The new
+  installer also tries a failed download again.
+- Bare stays at v0.1.53.
+
 ## v0.11.5-beta.19 (2026-12-29)
 
 - macOS: the plugin, the installer and the updater work on Macs with Apple
