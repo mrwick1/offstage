@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/hexadecimil/offstage/internal/bare"
 	"github.com/hexadecimil/offstage/internal/record"
 	"github.com/hexadecimil/offstage/internal/registry"
 	"github.com/hexadecimil/offstage/internal/session"
@@ -123,8 +124,7 @@ func (s *Server) selfUpdate(ctx context.Context, restart func()) {
 	}
 	exe := exeForTest
 	if exe == "" {
-		var err error
-		if exe, err = os.Executable(); err != nil {
+		if exe = bare.Self(); exe == "" {
 			return
 		}
 	}

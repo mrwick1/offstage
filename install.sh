@@ -72,6 +72,8 @@ say() { printf '\033[1;36m==>\033[0m %s\n' "$*" >&2; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+# curl waits minutes for a server address that does not answer. With a limit it tries the next address in seconds.
+curl() { command curl --connect-timeout 10 --retry 2 "$@"; }
 
 OS=linux
 if [ "$(uname -s)" = Darwin ]; then

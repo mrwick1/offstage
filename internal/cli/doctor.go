@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hexadecimil/offstage/internal/bare"
 	"github.com/hexadecimil/offstage/internal/config"
 	"github.com/hexadecimil/offstage/internal/hypr"
 	"github.com/hexadecimil/offstage/internal/perceive"
@@ -55,8 +56,7 @@ func runDoctor(e *Env) int {
 	default:
 		add("config", "ok", fmt.Sprintf("defaults (no %s, `offstage config` writes one)", cfg.Path))
 	}
-	exe, _ := os.Executable()
-	bst, bdetail := bareCheck(filepath.Dir(exe))
+	bst, bdetail := bareCheck(filepath.Dir(bare.Self()))
 	add("bare", bst, bdetail)
 	for _, p := range agentrule.Paths() {
 		switch ok, st := agentrule.Present(p); {
