@@ -22,6 +22,8 @@
 #      desktop notifications for the notify tools.
 #   5. offstage doctor.
 #
+# macOS (Apple silicon) has only the headless browser: steps 1 and 4 do not run.
+#
 # Options and environment:
 #   --agents LIST            which agents to register, comma-separated among
 #                            claude, codex, gemini, cursor, windsurf, opencode,
@@ -29,7 +31,7 @@
 #   --binary-only            step 2 only, bare included (what the plugin's launcher runs)
 #   --bare-only              bare only (what the plugin's launcher and hook run)
 #   --channel stable|beta    select a release channel explicitly
-#   --rollback              use the previous verified Linux payload
+#   --rollback              use the previous verified payload
 #   --uninstall             remove the binaries and agent registrations
 #   --purge                 with --uninstall, remove saved configuration and state
 #   OFFSTAGE_VERSION=vX.Y.Z  pin a release (default: the latest stable)
@@ -71,7 +73,30 @@ warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+OS=linux
+if [ "$(uname -s)" = Darwin ]; then
+  OS=darwin
+  # macOS has no flock command, and its checksum command depends on the version.
+  sha256sum() { shasum -a 256 "$@"; }
+  flock() { # flock -w SECONDS FD: the shell keeps the lock through its own FD
+    perl -e 'use Fcntl ":flock"; open(F, ">&=", $ARGV[1]) or exit 1;
+      for (0 .. $ARGV[0] * 10) { flock(F, LOCK_EX | LOCK_NB) and exit 0; select(undef, undef, undef, 0.1) } exit 1' "$2" "$3"
+  }
+fi
+
+# replace NEW OLD: renames NEW over OLD. OLD can be a link to a directory.
+replace() {
+  if [ "$OS" = darwin ]; then perl -e 'rename($ARGV[0], $ARGV[1]) or die "$!\n"' "$1" "$2"
+  else mv -Tf "$1" "$2"; fi
+}
+
 arch() {
+  if [ "$OS" = darwin ]; then
+    # A shell under Rosetta says x86_64 on Apple silicon.
+    [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die "offstage needs a Mac with Apple silicon"
+    echo arm64
+    return
+  fi
   case $(uname -m) in
     x86_64) echo amd64 ;;
     aarch64 | arm64) echo arm64 ;;
@@ -231,7 +256,7 @@ payload_ok() {
   local dir=$1 a=$2 output cage
   for output in offstage bare-mcp bare-drive; do
     [ -x "$dir/$output" ] || return 1
-    asset_ok "$dir/release.tsv" "$output-linux-$a" "$dir/$output" || return 1
+    asset_ok "$dir/release.tsv" "$output-$OS-$a" "$dir/$output" || return 1
   done
   cage=$(cage_asset "$dir/release.tsv" "$a") || return 1
   if [ -n "$cage" ]; then
@@ -288,9 +313,9 @@ install_payload() (
     return
   fi
   stage=$(mktemp -d "$release_dir/payload-$tag.XXXXXXXX") || die "cannot stage $tag"
-  say "verifying offstage $tag and Bare $bare for linux/$a"
+  say "verifying offstage $tag and Bare $bare for $OS/$a"
   for output in offstage bare-mcp bare-drive; do
-    asset=$output-linux-$a
+    asset=$output-$OS-$a
     case $output in offstage) url=$base ;; *) url=$bare_base ;; esac
     digest=$(asset_digest "$manifest" "$asset")
     [ -n "$digest" ] || die "no checksum for $asset in the release manifest"
@@ -312,16 +337,16 @@ install_payload() (
   # keep using their old directory and the binaries that were tested with it.
   if [ -n "$previous" ] && payload_ok "$release_dir/current" "$a"; then
     ln -s "$previous" "$stage/previous" || die "could not stage the previous link"
-    mv -Tf "$stage/previous" "$release_dir/previous" || die "could not retain the previous payload"
+    replace "$stage/previous" "$release_dir/previous" || die "could not retain the previous payload"
   fi
   ln -s "${stage##*/}" "$stage/current" || die "could not stage the current link"
   ln -s '.offstage-releases/current/offstage' "$stage/entry" || die "could not stage the entry point"
-  mv -Tf "$stage/current" "$release_dir/current" || die "could not select the new payload"
+  replace "$stage/current" "$release_dir/current" || die "could not select the new payload"
   if [ "$(readlink "$BIN_DIR/offstage" 2>/dev/null || true)" = '.offstage-releases/current/offstage' ]; then
     unlink "$stage/entry" || true
-  elif ! mv -Tf "$stage/entry" "$BIN_DIR/offstage"; then
+  elif ! replace "$stage/entry" "$BIN_DIR/offstage"; then
     if [ -n "$previous" ]; then
-      ln -s "$previous" "$stage/restore" && mv -Tf "$stage/restore" "$release_dir/current"
+      ln -s "$previous" "$stage/restore" && replace "$stage/restore" "$release_dir/current"
     else
       unlink "$release_dir/current"
     fi
@@ -371,13 +396,13 @@ install_binary() {
   # Older prereleases predate the manifest. Keep their explicit install path.
   if [ ! -x "$BIN_DIR/offstage" ] || [ "$("$BIN_DIR/offstage" version 2>/dev/null)" != "$version" ]; then
     tmp=$(mktemp -d)
-    say "downloading legacy prerelease $version for linux/$a"
-    curl -fsSL -o "$tmp/offstage-linux-$a" "$base/offstage-linux-$a" &&
+    say "downloading legacy prerelease $version for $OS/$a"
+    curl -fsSL -o "$tmp/offstage-$OS-$a" "$base/offstage-$OS-$a" &&
       curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" ||
       die "could not download legacy prerelease $version"
     (cd "$tmp" && sha256sum -c --ignore-missing --quiet SHA256SUMS) ||
-      die "checksum mismatch for offstage-linux-$a: not installing"
-    install -m 0755 "$tmp/offstage-linux-$a" "$BIN_DIR/offstage"
+      die "checksum mismatch for offstage-$OS-$a: not installing"
+    install -m 0755 "$tmp/offstage-$OS-$a" "$BIN_DIR/offstage"
     rm -rf -- "$tmp"
   fi
   install_bare
@@ -388,7 +413,7 @@ install_binary() {
 _install_bare() {
   local tmp=$1 a base m d want want_drive
   a=$(arch) || return 1
-  m=bare-mcp-linux-$a; d=bare-drive-linux-$a
+  m=bare-mcp-$OS-$a; d=bare-drive-$OS-$a
   base="https://github.com/$BARE_REPO/releases/download/$BARE_VERSION"
   [ "$BARE_VERSION" = latest ] && base="https://github.com/$BARE_REPO/releases/latest/download"
   base=${OFFSTAGE_BARE_RELEASE_BASE:-$base}
@@ -399,7 +424,7 @@ _install_bare() {
     && [ "$(sha256sum "$BIN_DIR/bare-mcp" | cut -d' ' -f1)" = "$want" ] && [ "$(sha256sum "$BIN_DIR/bare-drive" | cut -d' ' -f1)" = "$want_drive" ]; then
     say "bare $BARE_VERSION already in $BIN_DIR"; return 0
   fi
-  say "downloading bare $BARE_VERSION for linux/$a"
+  say "downloading bare $BARE_VERSION for $OS/$a"
   curl -fsSL -o "$tmp/$m" "$base/$m" || return 1
   curl -fsSL -o "$tmp/$d" "$base/$d" || return 1
   # --ignore-missing passes when no line names a file, so check both are named.
@@ -431,7 +456,7 @@ write_config() {
 
 check_path() {
   case ":$PATH:" in *":$BIN_DIR:"*) return ;; esac
-  warn "$BIN_DIR is not on your PATH; add it to your shell profile and to your graphical session (Hyprland's env), or the agents will not find offstage"
+  warn "$BIN_DIR is not on your PATH; add it to your shell profile$([ "$OS" = darwin ] || echo " and to your graphical session (Hyprland's env)"), or the agents will not find offstage"
 }
 
 # --- 3. agents -------------------------------------------------------------------
@@ -591,7 +616,7 @@ rollback() (
     die "no managed Offstage installation"
   [ ! -L "$release_dir" ] || die "release store is a symlink: $release_dir"
   exec 9>"$release_dir/install.lock" && flock -w 30 9 || die "another offstage installation is in progress"
-  previous=$(readlink "$release_dir/previous") || die "no previous Linux payload"
+  previous=$(readlink "$release_dir/previous") || die "no previous payload"
   [[ $previous =~ ^payload-v[0-9A-Za-z.-]+$ ]] || die "invalid previous payload"
   a=$(arch)
   payload_ok "$release_dir/$previous" "$a" || die "previous payload is incomplete or corrupt"
@@ -599,7 +624,7 @@ rollback() (
   trap 'if [ -L "$pointer/current" ]; then unlink "$pointer/current"; fi; rmdir "$pointer"' EXIT
   ln -s "$previous" "$pointer/current" || die "could not stage rollback"
   : > "$release_dir/hold" || die "could not leave updates on hold"
-  mv -Tf "$pointer/current" "$release_dir/current" || die "could not select the previous payload"
+  replace "$pointer/current" "$release_dir/current" || die "could not select the previous payload"
   say "rolled back to $("$BIN_DIR/offstage" version); restart your agent to use it"
 )
 
@@ -631,6 +656,7 @@ uninstall() {
   else
     say "saved state and settings stay; add --purge to remove them"
   fi
+  [ "$OS" = linux ] || { say "done"; return; }
   say "done. cage, ffmpeg, wl-clipboard, tesseract, its English data and at-spi2-core stay installed; remove them with your package manager"
 }
 
@@ -665,16 +691,17 @@ case $mode in
     ;;
   uninstall) uninstall ;;
   install)
-    [ "$(uname -s)" = Linux ] || die "offstage runs on Linux with Hyprland"
-    have Hyprland || warn "Hyprland not found in PATH; offstage needs a running Hyprland to do anything"
-    install_packages
+    if [ "$OS" = linux ]; then
+      have Hyprland || warn "Hyprland not found in PATH; offstage needs a running Hyprland to do anything"
+      install_packages
+    fi
     install_binary
-    drop_old_name
+    [ "$OS" = darwin ] || drop_old_name
     write_config
     check_path
     register_agents
     [ "$AGENTS" = none ] || "$BIN_DIR/offstage" agent-rule install || warn "could not add the beta reporting rule; run  offstage agent-rule install"
-    install_notifyd
+    [ "$OS" = darwin ] || install_notifyd
     say "checking the installation"
     "$BIN_DIR/offstage" doctor || true
     [ -s "${XDG_CONFIG_HOME:-$HOME/.config}/offstage/beta-key" ] || say "beta tester? store your beta key once:  $BIN_DIR/offstage report login"

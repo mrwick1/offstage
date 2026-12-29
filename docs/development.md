@@ -60,6 +60,8 @@ Bare hashes come from the pinned Bare release's `SHA256SUMS`.
 Installs keep the Bare of their release and do not update it separately.
 The script stops when `BARE_VERSION` is not the newest stable Bare release.
 Set `BARE_VERSION` to that release before you tag.
+The manifest has the Mac builds of Bare when the Bare release has them.
+Without them, Macs keep their installed version.
 
 Publish a stable-version tag with `tools/release-local.sh --candidate TAG`.
 That creates a GitHub prerelease with the final version embedded. Test those

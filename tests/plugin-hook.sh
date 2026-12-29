@@ -60,7 +60,8 @@ rm -r "$tmp/home/state"; out=$(run); sleep 0.5
 printf '[report]\nagent_rule = true\n' > "$tmp/home/.config/offstage/config.toml"
 rm -r "$tmp/home/state"; out=$(run); sleep 0.5
 grep -q 'https://beta.mrwick.dev/v1/ping' "$tmp/ping-args" || fail "no ping"
-grep -q '"version":"0.11.0-beta.9","platform":"linux"' "$tmp/ping-args" || fail "ping body: $(cat "$tmp/ping-args")"
+os=linux; if [ "$(uname -s)" = Darwin ]; then os=darwin; fi
+grep -q "\"version\":\"0.11.0-beta.9\",\"platform\":\"$os\"" "$tmp/ping-args" || fail "ping body: $(cat "$tmp/ping-args")"
 grep -q osk_test "$tmp/ping-args" && fail "the beta key is on the command line"
 grep -qx 'Authorization: Bearer osk_test' "$tmp/ping-stdin" || fail "the key is not on stdin"
 

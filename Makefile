@@ -14,7 +14,8 @@ dist:
 > CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS)' -o dist/offstage-linux-amd64 ./cmd/offstage
 > CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags '$(LDFLAGS)' -o dist/offstage-linux-arm64 ./cmd/offstage
 > CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS)' -o dist/offstage-windows-amd64.exe ./cmd/offstage
-> cd dist && sha256sum offstage-linux-amd64 offstage-linux-arm64 offstage-windows-amd64.exe > SHA256SUMS
+> CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags '$(LDFLAGS)' -o dist/offstage-darwin-arm64 ./cmd/offstage
+> cd dist && sha256sum offstage-linux-amd64 offstage-linux-arm64 offstage-windows-amd64.exe offstage-darwin-arm64 > SHA256SUMS
 
 vet:
 > go vet ./...

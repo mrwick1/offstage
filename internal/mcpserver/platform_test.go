@@ -49,3 +49,15 @@ func TestInstructionsOffLinux(t *testing.T) {
 		t.Errorf("instructions: %q", got)
 	}
 }
+
+// macOS has the Bare browser and the reports, and no native tool.
+func TestToolsOnMacOS(t *testing.T) {
+	previous := goos
+	goos = "darwin"
+	t.Cleanup(func() { goos = previous })
+	got := toolNames(t)
+	slices.Sort(got)
+	if want := []string{"browser_save_test", "report_issue"}; !slices.Equal(got, want) {
+		t.Errorf("tools %v, want %v", got, want)
+	}
+}

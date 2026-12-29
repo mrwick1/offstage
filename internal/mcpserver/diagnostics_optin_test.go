@@ -37,7 +37,7 @@ func optIn(t *testing.T) {
 // An install from before diagnostics were opt-in has a config with the old
 // template values, a beta key and a queue. None of them is consent.
 func TestOldConfigKeyAndQueueDoNotOptIn(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
 		t.Skip("reports are for linux and windows")
 	}
 	root := t.TempDir()

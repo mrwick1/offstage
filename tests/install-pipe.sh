@@ -13,5 +13,5 @@ printf '#!/bin/sh\nexit 1\n' > "$tmp/stub/claude"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/stub/systemctl"
 chmod +x "$tmp/stub/claude" "$tmp/stub/systemctl"
 out=$(env -i PATH="$tmp/stub:/usr/bin:/bin" HOME="$tmp/home" bash -s -- --uninstall < "$here/install.sh" 2>&1) || true
-if grep -q "^.*done\. cage" <<<"$out"; then echo "PASS install.sh runs to the end when claude mcp remove fails"
+if grep -Eq "^.*done(\. cage|$)" <<<"$out"; then echo "PASS install.sh runs to the end when claude mcp remove fails"
 else echo "FAIL install.sh stopped early:"; echo "$out"; exit 1; fi

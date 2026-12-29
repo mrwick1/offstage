@@ -1,6 +1,6 @@
-//go:build !linux
+//go:build !linux && !darwin
 
-// Package proc holds the process calls that differ between Linux and the
+// Package proc holds the process calls that differ between Unix and the
 // other systems.
 package proc
 

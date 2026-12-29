@@ -5,7 +5,7 @@
 #   tools/release-local.sh --dry-run v0.11.0  # build only, do not publish
 #
 # HEAD must be the tag's commit and the tree must be clean. Assets go to dist/: offstage-linux-amd64,
-# offstage-linux-arm64, offstage-windows-amd64.exe, offstage-apps-windows-amd64.exe, SHA256SUMS and release.tsv.
+# offstage-linux-arm64, offstage-darwin-arm64, offstage-windows-amd64.exe, offstage-apps-windows-amd64.exe, SHA256SUMS and release.tsv.
 # The release text is the body of the annotated tag, followed by the generated notes. A tag with `-` is a prerelease.
 # offstage-apps.exe needs .NET 9. It builds in a Docker container.
 # Point OFFSTAGE_APT_CAGE_DIST at the verified Cage builds from each APT guest

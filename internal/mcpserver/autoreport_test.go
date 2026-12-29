@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -98,8 +97,9 @@ func TestAnInternalErrorIsQueuedAsAnAutomaticReport(t *testing.T) {
 	optIn(t)
 	autoReports, autoEnabled = newAutoState(), true
 	defer func() { autoEnabled = false }()
+	previous := goos
 	goos = "linux" // test tools are registered on Linux only
-	t.Cleanup(func() { goos = runtime.GOOS })
+	t.Cleanup(func() { goos = previous })
 	srv := mcp.NewServer(&mcp.Implementation{Name: "t"}, nil)
 	type in struct{}
 	unlocked(srv, "breaks", "fails", func(in) (*mcp.CallToolResult, error) {

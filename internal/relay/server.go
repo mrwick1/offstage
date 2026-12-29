@@ -49,7 +49,7 @@ var (
 // Meta is the JSON part of a report.
 type Meta struct {
 	Title       string `json:"title"`
-	Platform    string `json:"platform"`              // linux or windows
+	Platform    string `json:"platform"`              // linux, windows or darwin
 	Kind        string `json:"kind"`                  // agent or manual
 	Area        string `json:"area,omitempty"`        // crash, isolation-leak, install, desktop, bare
 	Type        string `json:"type,omitempty"`        // bug, doubt, suggestion, feedback; empty means bug
@@ -429,8 +429,8 @@ func (m *Meta) check() string {
 	switch {
 	case strings.TrimSpace(m.Title) == "" || len(m.Title) > 200:
 		return "title must be 1 to 200 characters"
-	case m.Platform != "linux" && m.Platform != "windows":
-		return "platform must be linux or windows"
+	case m.Platform != "linux" && m.Platform != "windows" && m.Platform != "darwin":
+		return "platform must be linux, windows or darwin"
 	case m.Kind != "agent" && m.Kind != "manual":
 		return "kind must be agent or manual"
 	case m.Area != "" && !areas[m.Area]:

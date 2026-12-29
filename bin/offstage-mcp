@@ -54,6 +54,11 @@ can_auto_install() {
     *) return 1 ;;
   esac
 }
+# detach COMMAND...: runs it in its own session. macOS has no setsid command.
+detach() {
+  if command -v setsid >/dev/null 2>&1; then setsid -f "$@"
+  else perl -MPOSIX=setsid -e 'fork and exit; setsid; exec @ARGV' "$@"; fi
+}
 # Sourced by tests/launcher_semver_test.sh: stop after the functions.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 bin=$(find_bin || true)
@@ -73,7 +78,7 @@ elif outdated "$bin"; then
     mkdir -p "$log" && log=$log/plugin-update.log || log=/dev/null
     echo "offstage: the plugin moved to $want, updating the binary in the background ($log)" >&2
     OFFSTAGE_VERSION=$pin OFFSTAGE_FROM_SOURCE=${OFFSTAGE_FROM_SOURCE:-0} \
-      setsid -f bash "$root/install.sh" --binary-only </dev/null >"$log" 2>&1
+      detach bash "$root/install.sh" --binary-only </dev/null >"$log" 2>&1
   else
     echo "offstage: the plugin moved to $want, updating the binary" >&2
     bin=
