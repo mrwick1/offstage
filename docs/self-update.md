@@ -1,6 +1,6 @@
 # Self-update of the MCP server
 
-A managed Linux release keeps its Offstage and Bare executables together.
+A managed Linux or macOS release keeps its Offstage and Bare executables together.
 Rerun the installer to update the current channel. Choose `--channel stable`
 or `--channel beta` to switch channels. A beta plugin cannot replace a
 stable install. The older MCP updater does not replace managed files.
@@ -26,6 +26,10 @@ A build from a checkout (`vX.Y.Z-N-gHASH`) and `dev` never update themselves.
 ## Linux
 
 The new file is written next to the binary as a temp file, verified, then renamed over `offstage`. The running process keeps its old inode.
+
+## macOS
+
+The same as Linux. macOS is arm64 only. A Bare release can go out without the Mac builds. An offstage release with that Bare does not install on a Mac: the update fails with `no checksum for bare-mcp-darwin-arm64`, and the installed version stays.
 
 ## Windows
 

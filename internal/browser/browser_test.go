@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +108,15 @@ func TestCheckURL(t *testing.T) {
 	}
 }
 
+// needProc skips a test of Chrome in an agent screen, which reads /proc.
+func needProc(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("agent screens need Linux")
+	}
+}
+
 func TestOwned(t *testing.T) {
+	needProc(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +159,7 @@ func TestProfilesDirHonoursXDG(t *testing.T) {
 }
 
 func TestOpenProfileModeAndInUse(t *testing.T) {
+	needProc(t)
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	p, un, err := openProfile("demo")
 	if err != nil {
@@ -242,6 +252,7 @@ func TestOpenProfileKeepsSessionCookies(t *testing.T) {
 }
 
 func TestChromeHoldsExactArgv(t *testing.T) {
+	needProc(t)
 	root := t.TempDir()
 	a, a2 := root+"/hc-test", root+"/hc-test2"
 	os.MkdirAll(a, 0o700)

@@ -118,7 +118,7 @@ func (o Options) get(url string) (io.ReadCloser, error) {
 // platform returns the asset suffix of this machine, for example linux-amd64.
 func platform() (string, error) {
 	switch runtime.GOOS + "/" + runtime.GOARCH {
-	case "linux/amd64", "linux/arm64", "windows/amd64":
+	case "linux/amd64", "linux/arm64", "windows/amd64", "darwin/arm64":
 		return runtime.GOOS + "-" + runtime.GOARCH, nil
 	}
 	return "", fmt.Errorf("no release for %s/%s", runtime.GOOS, runtime.GOARCH)

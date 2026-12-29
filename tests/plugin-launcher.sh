@@ -9,19 +9,21 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 want=v0.11.0-beta.22
-case $(uname -m) in x86_64) a=amd64 ;; aarch64) a=arm64 ;; *) echo "SKIP unknown arch"; exit 0 ;; esac
+case $(uname -m) in x86_64) a=amd64 ;; aarch64 | arm64) a=arm64 ;; *) echo "SKIP unknown arch"; exit 0 ;; esac
+os=linux
+if [ "$(uname -s)" = Darwin ]; then os=darwin; fi
 
 # The plugin cache: the repository files without .git.
 mkdir -p "$tmp/plugin"
-git -C "$here" ls-files --cached --others --exclude-standard -z | (cd "$here" && while IFS= read -r -d '' file; do [ ! -f "$file" ] || cp --parents "$file" "$tmp/plugin"; done)
+git -C "$here" ls-files --cached --others --exclude-standard -z | (cd "$here" && while IFS= read -r -d '' file; do [ ! -f "$file" ] || { mkdir -p "$tmp/plugin/$(dirname "$file")" && cp "$file" "$tmp/plugin/$file"; }; done)
 printf '{"version":"%s"}\n' "${want#v}" > "$tmp/plugin/.claude-plugin/plugin.json"
 # The release: a stub binary that reports the pinned version.
 mkdir -p "$tmp/release" "$tmp/stub"
-printf '#!/bin/sh\n[ "$1" = version ] && echo %s\nexit 0\n' "$want" > "$tmp/release/offstage-linux-$a"
-(cd "$tmp/release" && sha256sum "offstage-linux-$a" > SHA256SUMS)
-printf '#!/bin/sh\nexit 0\n' > "$tmp/release/bare-mcp-linux-$a"
-cp "$tmp/release/bare-mcp-linux-$a" "$tmp/release/bare-drive-linux-$a"
-(cd "$tmp/release" && sha256sum "bare-mcp-linux-$a" "bare-drive-linux-$a" >> SHA256SUMS)
+printf '#!/bin/sh\n[ "$1" = version ] && echo %s\nexit 0\n' "$want" > "$tmp/release/offstage-$os-$a"
+(cd "$tmp/release" && shasum -a 256 "offstage-$os-$a" > SHA256SUMS)
+printf '#!/bin/sh\nexit 0\n' > "$tmp/release/bare-mcp-$os-$a"
+cp "$tmp/release/bare-mcp-$os-$a" "$tmp/release/bare-drive-$os-$a"
+(cd "$tmp/release" && shasum -a 256 "bare-mcp-$os-$a" "bare-drive-$os-$a" >> SHA256SUMS)
 # go must not run: it would build from source.
 printf '#!/bin/sh\necho go-ran > "%s/go-ran"\nexit 1\n' "$tmp" > "$tmp/stub/go"
 chmod +x "$tmp/stub/go"
@@ -48,10 +50,10 @@ env -i PATH="$tmp/stub:/usr/bin:/bin" HOME="$tmp/home" OFFSTAGE_RELEASE_BASE="fi
 echo 'PASS the launcher repairs missing Bare beside a current offstage'
 
 printf '#!/bin/sh\n[ "$1" = version ] && echo v0.0.1\nexit 0\n' > "$tmp/home/.local/bin/offstage"
-before=$(sha256sum "$tmp/home/.local/bin/offstage")
+before=$(shasum -a 256 "$tmp/home/.local/bin/offstage")
 env -i PATH="$tmp/stub:/usr/bin:/bin" HOME="$tmp/home" OFFSTAGE_RELEASE_BASE="file://$tmp/release" OFFSTAGE_BARE_RELEASE_BASE="file://$tmp/release" \
   bash "$tmp/plugin/bin/offstage-mcp" </dev/null >/dev/null 2>"$tmp/err"
-[ "$before" = "$(sha256sum "$tmp/home/.local/bin/offstage")" ] || { cat "$tmp/err"; exit 1; }
+[ "$before" = "$(shasum -a 256 "$tmp/home/.local/bin/offstage")" ] || { cat "$tmp/err"; exit 1; }
 echo 'PASS a newer beta plugin does not replace a stable installation'
 
 # A client stops a server that does not answer in 30 s. A stalled download
@@ -63,9 +65,9 @@ printf '#!/bin/sh\nexit 0\n' > "$tmp/stall-home/.local/bin/bare-mcp"
 cp "$tmp/stall-home/.local/bin/bare-mcp" "$tmp/stall-home/.local/bin/bare-drive"
 chmod +x "$tmp/stall-home/.local/bin/"*
 got=$(env -i PATH="$tmp/stub:/usr/bin:/bin" HOME="$tmp/stall-home" OFFSTAGE_RELEASE_BASE="file://$tmp/stall" OFFSTAGE_BARE_RELEASE_BASE="file://$tmp/stall" \
-  timeout 10 bash "$tmp/plugin/bin/offstage-mcp" </dev/null 2>"$tmp/err") || true
+  perl -e 'alarm shift; exec @ARGV' 10 bash "$tmp/plugin/bin/offstage-mcp" </dev/null 2>"$tmp/err") || true
 # End the stalled download.
-timeout 5 sh -c ': > "$1"' sh "$tmp/stall/release.tsv" || true
+perl -e 'alarm shift; exec @ARGV' 5 sh -c ': > "$1"' sh "$tmp/stall/release.tsv" || true
 [ "$got" = served ] || { echo "FAIL a stalled update delayed the server"; cat "$tmp/err"; exit 1; }
 echo 'PASS a stalled update does not delay the server'
 
@@ -73,11 +75,11 @@ echo 'PASS a stalled update does not delay the server'
 # checkout pin, which can already point at the next candidate.
 stable=v0.11.0
 printf '{"version":"0.11.1"}\n' > "$tmp/plugin/.claude-plugin/plugin.json"
-printf '#!/bin/sh\n[ "$1" = version ] && echo %s\nexit 0\n' "$stable" > "$tmp/release/offstage-linux-$a"
+printf '#!/bin/sh\n[ "$1" = version ] && echo %s\nexit 0\n' "$stable" > "$tmp/release/offstage-$os-$a"
 {
   printf 'format\t1\noffstage\t%s\ncommit\t0708a392a2aa4e9253b3d057e42ce0ae2764104c\nbare\tv0.1.34\n' "$stable"
-  for asset in "offstage-linux-$a" "bare-mcp-linux-$a" "bare-drive-linux-$a"; do
-    read -r digest _ < <(sha256sum "$tmp/release/$asset")
+  for asset in "offstage-$os-$a" "bare-mcp-$os-$a" "bare-drive-$os-$a"; do
+    read -r digest _ < <(shasum -a 256 "$tmp/release/$asset")
     printf 'asset\t%s\t%s\n' "$asset" "$digest"
   done
 } > "$tmp/release/release.tsv"

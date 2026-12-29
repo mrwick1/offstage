@@ -33,7 +33,7 @@ if [ "${1:-}" = session-start ] && [ -z "${OFFSTAGE_NO_UPDATE_CHECK:-}" ]; then
     key=${OFFSTAGE_BETA_KEY:-$(cat "${cfg:-$HOME/.config}/offstage/beta-key" 2>/dev/null)}
     if [ -n "$key" ] && [ -n "$have" ] && [ -n "$bin" ] &&
       "$bin" report ping-enabled >/dev/null 2>&1; then
-      case $(uname -s) in MINGW* | MSYS* | CYGWIN*) os=windows ;; *) os=linux ;; esac
+      case $(uname -s) in MINGW* | MSYS* | CYGWIN*) os=windows ;; Darwin) os=darwin ;; *) os=linux ;; esac
       (printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -m 5 -o /dev/null -H @- \
         -H 'Content-Type: application/json' -d "{\"version\":\"$have\",\"platform\":\"$os\"}" \
         https://beta.mrwick.dev/v1/ping >/dev/null 2>&1 &)

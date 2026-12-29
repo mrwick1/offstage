@@ -15,8 +15,8 @@ import (
 )
 
 func TestReportIssueType(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		t.Skip("reports are for linux and windows")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("reports are for linux, windows and darwin")
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	s := &Server{}
@@ -38,8 +38,8 @@ func TestReportIssueType(t *testing.T) {
 }
 
 func TestReportIssueQueuesWithoutWaitingForTheRelay(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		t.Skip("reports are for linux and windows")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("reports are for linux, windows and darwin")
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("OFFSTAGE_BETA_KEY", "osk_abcdefghijklmnopqrstuvwxyz")

@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-payload=(offstage-linux-amd64 offstage-linux-arm64 offstage-windows-amd64.exe offstage-apps-windows-amd64.exe)
+payload=(offstage-linux-amd64 offstage-linux-arm64 offstage-darwin-arm64 offstage-windows-amd64.exe offstage-apps-windows-amd64.exe)
 bare=(bare-mcp-linux-amd64 bare-drive-linux-amd64 bare-mcp-linux-arm64 bare-drive-linux-arm64 bare-mcp-windows-amd64.exe bare-drive-windows-amd64.exe)
 for asset in "${payload[@]}" "${bare[@]}"; do printf '%s\n' "$asset" > "$asset"; done
 sha256sum "${payload[@]}" > SHA256SUMS
@@ -25,6 +25,12 @@ reject() {
   test ! -s failed
   test -s error
 }
+mac=(bare-mcp-darwin-arm64 bare-drive-darwin-arm64)
+for asset in "${mac[@]}"; do printf '%s\n' "$asset" > "$asset"; done
+{ cat bare.sums; sha256sum "${mac[@]}"; } > mac.sums
+test "$(manifest mac.sums | grep -c 'bare-.*-darwin-arm64')" = 2
+sed '$d' mac.sums > half-mac.sums
+reject half-mac.sums 'missing Bare driver for the Mac'
 apt_assets=(cage-ubuntu-26.04-amd64 cage-debian-13-amd64 cage-sources.tar.gz)
 for asset in "${apt_assets[@]}"; do printf '%s\n' "$asset" > "$asset"; done
 reject bare.sums 'missing Cage checksums'

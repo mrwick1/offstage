@@ -14,7 +14,7 @@ bare=$(<"$root/BARE_VERSION")
 [[ $bare =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid Bare version: $bare" >&2; exit 2; }
 
 offstage_assets=('offstage-linux-amd64' 'offstage-linux-arm64'
-  'offstage-windows-amd64.exe' 'offstage-apps-windows-amd64.exe')
+  'offstage-darwin-arm64' 'offstage-windows-amd64.exe' 'offstage-apps-windows-amd64.exe')
 apt_assets=(cage-ubuntu-26.04-amd64 cage-debian-13-amd64 cage-sources.tar.gz)
 for asset in "${apt_assets[@]}"; do
   if [[ -e $dist/$asset ]]; then
@@ -25,6 +25,10 @@ done
 bare_assets=('bare-mcp-linux-amd64' 'bare-drive-linux-amd64'
   'bare-mcp-linux-arm64' 'bare-drive-linux-arm64'
   'bare-mcp-windows-amd64.exe' 'bare-drive-windows-amd64.exe')
+# A Bare release can go out without the Mac builds. Macs then keep their version.
+if grep -q -- '-darwin-arm64$' "$bare_sums"; then
+  bare_assets+=('bare-mcp-darwin-arm64' 'bare-drive-darwin-arm64')
+fi
 
 checksums() {
   local sums=$1

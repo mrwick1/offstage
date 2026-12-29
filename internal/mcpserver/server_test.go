@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,9 @@ func text(res *mcp.CallToolResult) string {
 }
 
 func TestToolsRegistered(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the task tools are compiled on Linux only")
+	}
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	cs := connect(t)
 	res, err := cs.ListTools(context.Background(), nil)
@@ -352,6 +356,10 @@ func TestShotResultPath(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("LocalAppData", cache) // the cache directory on Windows
+	if runtime.GOOS == "darwin" {
+		t.Setenv("HOME", cache)
+		cache = filepath.Join(cache, "Library", "Caches")
+	}
 	res := &screen.ShotResult{Data: []byte("png-bytes"), MIME: "image/png", Width: 4, Height: 3, Scale: 1}
 
 	inline, err := shotResult(res, "hc1", "", nil)
@@ -439,6 +447,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("XDG_STATE_HOME", dir)
 	autoEnabled = false // tests of automatic reports turn it on
+	if goos == "darwin" {
+		goos = "linux" // most tests need the native tools, which macOS does not have
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

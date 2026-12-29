@@ -99,8 +99,8 @@ func Build(r Request) (*Bundle, error) {
 	default:
 		return nil, errors.New("type must be bug, doubt, suggestion or feedback")
 	}
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		return nil, fmt.Errorf("reports are for linux and windows, not %s", runtime.GOOS)
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		return nil, fmt.Errorf("reports are for linux, windows and darwin, not %s", runtime.GOOS)
 	}
 	entries := readEntries(audit.Path())
 	id, _ := audit.Session()
@@ -633,6 +633,11 @@ func osName() string {
 	if runtime.GOOS == "windows" {
 		if out, err := exec.Command("cmd", "/c", "ver").Output(); err == nil {
 			return strings.TrimSpace(string(out))
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if out, err := exec.Command("sw_vers", "-productVersion").Output(); err == nil {
+			return "macOS " + strings.TrimSpace(string(out))
 		}
 	}
 	return runtime.GOOS
